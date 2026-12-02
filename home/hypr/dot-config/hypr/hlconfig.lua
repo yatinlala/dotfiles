@@ -138,7 +138,7 @@ hl.config({
 		force_default_wallpaper = 1,
 		disable_hyprland_logo = true,
 		enable_swallow = true,
-		swallow_regex = "kitty|com.mitchellh.ghostty",
+		swallow_regex = "kitty|com.mitchellh.ghostty|org.yatin.ytts",
 	},
 })
 -- swallow_exception_regex = ^(.*browser.engineering.*\).* - Nvim)$
