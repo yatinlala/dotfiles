@@ -307,7 +307,7 @@ bindexec({ mod, "SHIFT", "slash" }, "kitty -1 --session ~/.config/kitty/sm-save-
 
 bindexec({ mod, "m" }, "gtk-launch mpv")
 bindexec({ mod, "n" }, "gtk-launch brave-nlkdodakkfmmlodmicoknbiaipomggoe-Default")
-bindexec({ mod, "p" }, "gtk-launch gtk-pipe-viewer")
+bindexec({ mod, "p" }, "kitty --app-id org.yatin.ytts -e ytts")
 bindexec({ mod, "e" }, "flatpak run com.bilingify.readest")
 
 -- ##### GAMES #####
