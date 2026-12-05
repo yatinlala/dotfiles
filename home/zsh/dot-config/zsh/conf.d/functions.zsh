@@ -9,6 +9,7 @@ alias ollama='xdg-launch ollama'
 alias spotdl='xdg-launch spotdl'
 alias scrcpy='xdg-launch scrcpy'
 alias adb='xdg-launch adb'
+alias agy='xdg-launch agy'
 alias claude='xdg-launch claude'
 alias codex='xdg-launch codex'
 dosbox() { dosbox -conf "$XDG_CONFIG_HOME"/dosbox/dosbox.conf "$@" }
