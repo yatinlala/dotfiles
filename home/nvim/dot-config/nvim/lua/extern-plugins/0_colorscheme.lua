@@ -65,6 +65,12 @@ local function apply_highlight_overrides()
 
     -- Slightly dim delimiters such as semicolons, commas, colons, and dots.
     vim.api.nvim_set_hl(0, "@punctuation.delimiter", { fg = "#96938a" })
+
+    -- Subtle heading pills for render-markdown.nvim (replaces bright DiffText/Diff* links).
+    vim.api.nvim_set_hl(0, "RenderMarkdownH1Bg", { bg = "#32302f" })
+    for level = 2, 6 do
+        vim.api.nvim_set_hl(0, "RenderMarkdownH" .. level .. "Bg", { bg = "#282828" })
+    end
 end
 
 vim.api.nvim_create_autocmd("ColorScheme", {
