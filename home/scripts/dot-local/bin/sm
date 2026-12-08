@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 
 
@@ -74,6 +75,127 @@ def remote(*args):
     return result.stdout
 
 
+def hypr(*args):
+    try:
+        result = subprocess.run(["hyprctl", *args], capture_output=True, text=True, timeout=5)
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError("Hyprland IPC timed out") from error
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip() or result.stdout.strip() or "Hyprland IPC failed")
+    return result.stdout
+
+
+def hypr_eval(code):
+    # Some hyprctl versions report Lua errors with a successful exit status.
+    result = hypr("eval", code).strip()
+    if result != "ok":
+        raise RuntimeError(f"Hyprland Lua: {result}")
+
+
+def workspace_selector(workspace):
+    if (not isinstance(workspace, dict) or type(workspace.get("id")) is not int
+            or not isinstance(workspace.get("name"), str) or not workspace["name"]
+            or not all(c.isprintable() for c in workspace["name"])):
+        raise ValueError("Invalid Hyprland workspace metadata")
+    name = workspace["name"]
+    if name == "special" or name.startswith("special:"):
+        return name
+    if workspace["id"] > 0 and name == str(workspace["id"]):
+        return name
+    return "name:" + name
+
+
+def client_for_host(host, clients):
+    """Match the Kitty process first; distinguish its OS windows if necessary."""
+    windows = [w for tab in host["tabs"] for w in tab["windows"]]
+    pid = windows[0].get("pid", 0)
+    seen = set()
+    while pid > 1 and pid not in seen:
+        seen.add(pid)
+        candidates = [c for c in clients if c.get("mapped") and c.get("pid") == pid]
+        if candidates:
+            break
+        try:
+            pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            candidates = []
+            break
+    else:
+        candidates = []
+    if len(candidates) == 1:
+        return candidates[0]
+    active = next((w for tab in host["tabs"] if tab.get("is_active")
+                   for w in tab["windows"] if w.get("is_active")), None)
+    if not candidates or active is None:
+        raise RuntimeError(f"Cannot identify Hyprland client for Kitty OS window {host['id']}")
+    # Titles are not unique. Briefly mark the active terminal in this OS window,
+    # preserving whether its title was overridden; never guess by title/PID.
+    marker = "sm-capture-" + uuid.uuid4().hex
+    match = f"id:{active['id']}"
+    try:
+        remote("set-window-title", "--match", match, marker)
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            found = [c for c in json.loads(hypr("-j", "clients"))
+                     if c.get("pid") == pid and c.get("title") == marker and c.get("mapped")]
+            if len(found) == 1:
+                return found[0]
+            time.sleep(.03)
+        raise RuntimeError(f"Cannot identify Kitty OS window {host['id']} (possibly a fixed OS title)")
+    finally:
+        remote("set-window-title", "--match", match,
+               *([active["title"]] if active.get("title_overridden") else []))
+
+
+def capture_workspaces(hosts):
+    if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+        return {}
+    try:
+        # Serialize temporary title marking across simultaneous sm saves.
+        with storage_lock():
+            clients = json.loads(hypr("-j", "clients"))
+            result = {}
+            for host in hosts:
+                workspace = client_for_host(host, clients)["workspace"]
+                workspace_selector(workspace)
+                for tab in host["tabs"]:
+                    for window in tab["windows"]:
+                        result[window["id"]] = workspace
+            return result
+    except (OSError, RuntimeError, ValueError, KeyError) as error:
+        raise RuntimeError(f"Cannot capture workspace placement: {error}. "
+                           "Use save --no-workspaces to omit placement.") from error
+
+
+def place_window(marker, workspace):
+    """Move only the newly mapped window, without following it there."""
+    deadline = time.monotonic() + 5
+    address = None
+    expected = workspace_selector(workspace)
+    while time.monotonic() < deadline:
+        clients = json.loads(hypr("-j", "clients"))
+        if address is None:
+            matched = [c for c in clients if c.get("mapped") and c.get("class") == "kitty"
+                       and c.get("title") == marker]
+            if len(matched) > 1:
+                raise RuntimeError("Ambiguous restored window marker")
+            if matched:
+                address = matched[0]["address"]
+                if not re.fullmatch(r"0x[0-9a-fA-F]+", address):
+                    raise RuntimeError("Invalid Hyprland window address")
+                # JSON quoting is Lua quoting for these printable UTF-8 strings.
+                target = json.dumps(expected, ensure_ascii=False)
+                hypr_eval(f"local w = hl.get_window('address:{address}'); "
+                          f"assert(w, 'Restored window disappeared'); "
+                          f"hl.dispatch(hl.dsp.window.move({{window=w, workspace={target}, follow=false}}))")
+        else:
+            matched = [c for c in clients if c.get("mapped") and c.get("address") == address]
+            if matched and workspace_selector(matched[0]["workspace"]) == expected:
+                return
+        time.sleep(.03)
+    raise RuntimeError(f"Timed out placing restored window on {expected}")
+
+
 def date_name(now):
     return now.astimezone().strftime("%Y-%m-%d_%H-%M-%S")
 
@@ -88,6 +210,8 @@ def validate_window(window, path):
             or any(not isinstance(window.get(key), str) for key in ("cwd", "title", "text"))
             or not Path(window["cwd"]).is_absolute()):
         raise ValueError(f"Invalid snapshot window: {path}")
+    if "workspace" in window:
+        workspace_selector(window["workspace"])
     if "nvim" in window:
         editor = window["nvim"]
         if (not isinstance(editor, dict)
@@ -239,10 +363,21 @@ def save(args):
     )
     if match == "id:":
         raise RuntimeError("Run save inside Kitty, or pass --window-id ID.")
-    tree = json.loads(remote("ls", "--match", match))
-    windows = [w for host in tree for tab in host["tabs"] for w in tab["windows"]]
+    # Keep complete host metadata, including its active tab/window, even when
+    # saving an inactive pane selected by --window-id.
+    tree = json.loads(remote("ls"))
+    windows = [w for host in tree for tab in host["tabs"] for w in tab["windows"]
+               if match == "all" or f"id:{w['id']}" == match]
     if not windows:
+        if args.all:
+            raise RuntimeError("This Kitty instance has no terminal windows; nothing saved. "
+                               "If terminals are open in another instance, run "
+                               "sm save default --all from one of those terminals.")
         raise RuntimeError("No matching Kitty windows.")
+    selected = {w["id"] for w in windows}
+    hosts = [host for host in tree if any(w["id"] in selected
+             for tab in host["tabs"] for w in tab["windows"])]
+    placements = {} if args.no_workspaces else capture_workspaces(hosts)
     captured = []
     failures = []
     for window in windows:
@@ -252,6 +387,8 @@ def save(args):
                 raise RuntimeError("Kitty did not report an absolute working directory")
             text = remote("get-text", "--match", f"id:{window['id']}", "--extent", "all", "--ansi")
             entry = dict(cwd=cwd, title=window.get("title", ""), text=formatted(text))
+            if window["id"] in placements:
+                entry["workspace"] = placements[window["id"]]
             editor = None if args.no_nvim else capture_nvim(window)
             if editor is not None:
                 entry["nvim"] = editor
@@ -338,13 +475,18 @@ def pick(saved, action):
     return [snapshot(ident)]
 
 
-def restore(saved, no_nvim=False):
+def restore(saved, no_nvim=False, here=False):
     failures = []
     shell = os.environ.get("SHELL") or pwd.getpwuid(os.getuid()).pw_shell or "/bin/sh"
     windows = [(path, group, index, window) for path, group in saved
                for index, window in enumerate(group["windows"])]
+    use_hypr = bool(os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")) and not here
+    if not here and not use_hypr and any("workspace" in entry for _, _, _, entry in windows):
+        print("sm: Not running under Hyprland; restoring on the current workspace.", file=sys.stderr)
     for path, group, index, entry in windows:
         handoff = None
+        marker = None
+        launched_id = None
         try:
             if not Path(entry["cwd"]).is_dir():
                 raise RuntimeError(f"Directory no longer exists: {entry['cwd']}")
@@ -359,15 +501,30 @@ def restore(saved, no_nvim=False):
                                              delete=False, encoding="utf-8") as stream:
                 handoff = Path(stream.name)
                 json.dump(dict(group, windows=[entry]), stream, ensure_ascii=False)
-            remote("launch", "--type=os-window", f"--cwd={entry['cwd']}",
+            placement_args = []
+            if use_hypr and "workspace" in entry:
+                marker = "sm-restore-" + uuid.uuid4().hex
+                # An OS-window title cannot be cleared on Kitty. Use a normal
+                # terminal title, then identify/move the client after mapping.
+                placement_args = [f"--title={marker}", "--keep-focus"]
+            launched_id = remote("launch", "--type=os-window", f"--cwd={entry['cwd']}",
                    "--os-window-class=kitty",
+                   *placement_args,
                    sys.executable, SCRIPT, "_replay", str(handoff), shell, "--consume",
                    *(["--no-nvim"] if no_nvim else []))
             handoff = None  # The replay process removes its copy after reading.
+            if marker:
+                place_window(marker, entry["workspace"])
             print(f"Restored {group['name']} [{index + 1}]: {label(entry)} ({one_line(entry['cwd'])})")
         except (OSError, RuntimeError) as error:
             failures.append(f"{group['name']} [{index + 1}]: {error}")
         finally:
+            if marker:
+                try:
+                    if launched_id is not None and str(launched_id).strip().isdigit():
+                        remote("set-window-title", "--match", f"id:{str(launched_id).strip()}")
+                except (OSError, RuntimeError) as error:
+                    failures.append(f"{group['name']}: Could not clear restore title: {error}")
             if handoff is not None:
                 handoff.unlink(missing_ok=True)
     if failures:
@@ -429,6 +586,8 @@ def main(argv=None):
             print(f"{entry['name']} — {summary(entry)}\nSaved {entry['saved_at']}\n")
             for index, window in enumerate(entry["windows"], 1):
                 print(f"--- Window {index}: {label(window)} ({one_line(window['cwd'])}) ---")
+                if "workspace" in window:
+                    print(f"Workspace: {one_line(window['workspace']['name'])}")
                 print(formatted(window["text"]) + RESET + "\n")
         else:
             parser.add_argument("path")
@@ -446,6 +605,7 @@ def main(argv=None):
     saving = commands.add_parser("save", help="Save the current Kitty terminal")
     saving.add_argument("name", nargs="?", help="Create/update this name; default: local date and time")
     saving.add_argument("--no-nvim", action="store_true", help="Save only the terminal transcript")
+    saving.add_argument("--no-workspaces", action="store_true", help="Do not capture Hyprland workspace placement")
     group = saving.add_mutually_exclusive_group()
     group.add_argument("--all", action="store_true", help="Save all windows in this Kitty instance as one snapshot")
     group.add_argument("--window-id", type=int, help="Kitty window ID (for keybindings)")
@@ -454,6 +614,7 @@ def main(argv=None):
     group.add_argument("selector", nargs="?", metavar="NAME_OR_ID", help="Snapshot name or ID; omit to pick with fzf")
     group.add_argument("--all", action="store_true", help="Restore every saved snapshot")
     restoring.add_argument("--no-nvim", action="store_true", help="Restore only the terminal transcript")
+    restoring.add_argument("--here", action="store_true", help="Ignore saved workspaces and restore here")
     commands.add_parser("list", help="List saved snapshots")
     deleting = commands.add_parser("delete", help="Delete a snapshot (does not close running windows)")
     deleting.add_argument("selector", nargs="?", metavar="NAME_OR_ID", help="Snapshot name or ID; omit to pick with fzf")
@@ -472,7 +633,7 @@ def main(argv=None):
             if not ident and not getattr(args, "all", False):
                 saved = pick(saved, args.command)
             if args.command == "restore":
-                restore(saved, args.no_nvim)
+                restore(saved, args.no_nvim, args.here)
             else:
                 with storage_lock():
                     for path, entry in saved:
