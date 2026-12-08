@@ -1,5 +1,6 @@
 import type { Model, Provider } from '@earendil-works/pi-ai';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
+import { truncateToWidth } from '@earendil-works/pi-tui';
 import { readFile, writeFile, rename } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
@@ -169,7 +170,34 @@ export default async function managedLlama(pi: ExtensionAPI, streaming?: Pick<Pr
         const available = ctx.modelRegistry.getAvailable().filter(m => m.provider === PROVIDER);
         if (!available.length) { ctx.ui.notify(`No chat models discovered at ${config.url}`, 'warning'); return; }
         if (!ctx.hasUI) return;
-        const id = await ctx.ui.select(`llama.cpp · ${config.url}`, available.map(m => m.id));
+        const title = `llama.cpp · ${config.url}`;
+        const ids = available.map(m => m.id);
+        const id = ctx.mode !== 'tui' ? await ctx.ui.select(title, ids)
+          : await ctx.ui.custom<string | undefined>((tui, theme, keys, done) => {
+            let index = 0;
+            const visible = 10;
+            return {
+              render(width) {
+                const start = Math.max(0, Math.min(index - Math.floor(visible / 2), ids.length - visible));
+                const lines = ids.slice(start, start + visible).map((id, offset) =>
+                  start + offset === index ? theme.fg('accent', `→ ${id}`) : `  ${id}`);
+                if (ids.length > visible) lines.push(theme.fg('dim', `  (${index + 1}/${ids.length})`));
+                return [theme.fg('accent', theme.bold(title)), ...lines,
+                  theme.fg('dim', '↑↓ / j/k navigate · enter select · esc cancel')]
+                  .map(line => truncateToWidth(line, width));
+              },
+              invalidate() {},
+              handleInput(data) {
+                if (keys.matches(data, 'app.tools.expand')) ctx.ui.setToolsExpanded(!ctx.ui.getToolsExpanded());
+                else if (keys.matches(data, 'tui.select.up') || data === 'k') index = (index - 1 + ids.length) % ids.length;
+                else if (keys.matches(data, 'tui.select.down') || data === 'j') index = (index + 1) % ids.length;
+                else if (keys.matches(data, 'tui.select.confirm') || data === '\n') return done(ids[index]);
+                else if (keys.matches(data, 'tui.select.cancel')) return done(undefined);
+                else return;
+                tui.requestRender();
+              },
+            };
+          }, { blocked: { kind: 'question', message: title } });
         const selected = available.find(m => m.id === id);
         if (selected && !(await pi.setModel(selected))) throw new Error('Could not select llama.cpp model');
       } catch (error) {

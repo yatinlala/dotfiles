@@ -124,14 +124,28 @@ test('extension command discovers and selects; generic selection loads and enabl
   const ctx = {
     hasUI: true, mode: 'tui', model: undefined,
     waitForIdle: async () => {},
-    ui: { setStatus() {}, notify(message, severity) { if (severity === 'error') errors.push(message); }, select: async (_title, ids) => ids[0] },
+    ui: {
+      setStatus() {},
+      notify(message, severity) { if (severity === 'error') errors.push(message); },
+      custom: factory => new Promise(resolve => {
+        const picker = factory({ requestRender() {} }, { fg: (_color, text) => text, bold: text => text },
+          { matches: (data, binding) => binding === `tui.select.${data}` }, resolve);
+        const highlighted = () => picker.render(80).find(line => line.startsWith('→ '));
+        assert.equal(highlighted(), '→ gemma-test');
+        picker.handleInput('up');
+        assert.equal(highlighted(), '→ other-model');
+        picker.handleInput('down');
+        assert.equal(highlighted(), '→ gemma-test');
+        picker.handleInput('confirm');
+      }),
+    },
     modelRegistry: {
       refresh: async () => {
         await provider.refreshModels({ allowNetwork: true, signal: new AbortController().signal, publish: async ({ update }) => { update?.(); return true; } });
         registered = provider.getModels();
         return { aborted: false, errors: new Map() };
       },
-      getAvailable: () => registered,
+      getAvailable: () => [...registered, { ...registered[0], id: 'other-model' }],
       find: (_provider, id) => registered.find(m => m.id === id),
     },
   };
