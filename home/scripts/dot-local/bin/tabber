@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Interactive bookmarks stored in a single Obsidian Markdown note."""
 import argparse
+import base64
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
@@ -10,6 +11,7 @@ import os
 import pwd
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -154,16 +156,63 @@ def lock():
         yield
 
 
-def menu(prompt, choices=(), current=None, index=False):
+PREVIEW_THEME = '''
+window { width: 88%; height: 58%; }
+mainbox { children: [inputbar, box-results]; }
+box-results {
+    background-color: transparent;
+    orientation: horizontal;
+    children: [listview, box-preview];
+}
+box-preview {
+    background-color: transparent;
+    width: 42%;
+    expand: false;
+    padding: 8px;
+    children: [icon-current-entry];
+}
+element { children: [element-text]; }
+icon-current-entry { background-color: transparent; size: 1024px; expand: true; }
+'''
+
+
+def screenshot(key, output, size):
+    url = check_url(base64.urlsafe_b64decode(key).decode())
+    with tempfile.TemporaryDirectory(prefix='tabber-preview-') as directory:
+        profile = Path(directory) / 'profile'
+        profile.mkdir()
+        # Load only extensions from this empty profile, not system-wide add-ons.
+        (profile / 'user.js').write_text('user_pref("extensions.enabledScopes", 1);\n')
+        capture = Path(directory) / 'capture.png'
+        subprocess.run(['firefox', '--headless', '--no-remote', '--profile', profile,
+                        '--window-size', '1280,800', '--screenshot', capture, url],
+                       check=True, timeout=30)
+        # Publish only a complete PNG, on the same filesystem as Rofi's cache.
+        with tempfile.TemporaryDirectory(dir=output.parent) as staging:
+            thumbnail = Path(staging) / 'thumbnail.png'
+            subprocess.run(['magick', capture, '-thumbnail', f'{size}x{size}>', thumbnail],
+                           check=True, timeout=10)
+            os.replace(thumbnail, output)
+
+
+def menu(prompt, choices=(), current=None, index=False, previews=False, delete_key=False):
     args = ['rofi', '-i', '-dmenu', '-p', prompt]
     if current is not None:
         args += ['-filter', current]
     if index:
         args += ['-format', 'i', '-no-custom']
+    if delete_key:
+        args += ['-kb-custom-1', 'Control+Shift+d']
+    if previews:
+        command = shlex.join([str(Path(__file__).resolve()), '_screenshot',
+                              '{input}', '{output}', '{size}'])
+        args += ['-show-icons', '-preview-cmd', command, '-theme-str', PREVIEW_THEME]
     result = subprocess.run(args, input='\n'.join(choices) + '\n', text=True, capture_output=True)
+    if result.returncode == 10 and delete_key:
+        return ('delete', result.stdout.rstrip('\n'))
     if result.returncode != 0:
         raise Cancelled()
-    return result.stdout.rstrip('\n')
+    return ('select', result.stdout.rstrip('\n')) if delete_key else result.stdout.rstrip('\n')
 
 
 def notify(message):
@@ -239,21 +288,40 @@ def select(entries, prompt, filter_by='both'):
                (filter_by == 'both' or filter_by in [t.lower() for t in e.tags])]
     if not entries:
         raise ValueError('No matching active tabs found.')
-    choices = [f'{e.title} | {e.url} | {e.added} | {",".join(e.tags)}' for e in entries]
-    selection = menu(prompt, choices, index=True)
+    choices = []
+    for entry in entries:
+        label = f'{entry.title} | {entry.url} | {entry.added} | {",".join(entry.tags)}'
+        # Keep URL punctuation out of Rofi's command-template expansion.
+        key = base64.urlsafe_b64encode(entry.url.encode()).decode()
+        choices.append(f'{label}\0icon\x1fthumbnail://{key}')
+    action, selection = menu(prompt, choices, index=True, previews=True, delete_key=True)
     if not selection:
         raise Cancelled()
     index = int(selection)
     if not 0 <= index < len(entries):
         raise ValueError('Invalid selection.')
-    return entries[index]
+    return entries[index], action
+
+
+def soft_delete(entry):
+    original = read()
+    current = next((item for item in parse(original) if item.url == entry.url and not item.deleted), None)
+    if current is None:
+        raise ValueError('Bookmark is no longer active.')
+    current.deleted = True
+    with lock():
+        save(original, original[:current.start] + render(current) + original[current.end:])
+    notify(f'Tab marked as deleted: {current.title}')
 
 
 def find(filter_by):
     filter_by = filter_by or menu('Show which tabs:', ['both', 'todo', 'archive'])
     if filter_by not in ('both', 'todo', 'archive'):
         raise ValueError('Choose both, todo or archive.')
-    entry = select(parse(read()), 'Select tab:', filter_by)
+    entry, action = select(parse(read()), 'Select tab:', filter_by)
+    if action == 'delete':
+        soft_delete(entry)
+        return
     subprocess.run(['wl-copy'], input=entry.url, text=True, check=True)
     print(f'URL copied to clipboard: {entry.url}')
 
@@ -261,7 +329,10 @@ def find(filter_by):
 def change(command):
     original = read()
     entries = parse(original)
-    entry = select(entries, f'Select tab to {command}:')
+    entry, action = select(entries, f'Select tab to {command}:')
+    if action == 'delete':
+        soft_delete(entry)
+        return
     if command == 'delete':
         entry.deleted = True
     else:
@@ -290,6 +361,14 @@ def prune():
 
 
 def main():
+    if sys.argv[1:2] == ['_screenshot']:
+        try:
+            key, output, size = sys.argv[2:]
+            screenshot(key, Path(output), int(size))
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            print(f'Tabber preview: {error}', file=sys.stderr)
+            return 1
+        return 0
     parser = argparse.ArgumentParser(description=f'Interactive bookmarks in {FILE}. Bookmarks are matched by URL. Deleted entries are visibly labeled until pruned.')
     parser.add_argument('command', choices=['store', 'find', 'edit', 'delete', 'prune', 'help'])
     parser.add_argument('filter', nargs='?', choices=['todo', 'archive', 'both'])
