@@ -38,14 +38,13 @@ def state_dir():
         return Path(os.environ["SM_DIR"]).expanduser().resolve()
     # Keep existing snapshots accessible after the sm-mini rename, without
     # moving user data or breaking an explicitly configured legacy directory.
-    if not os.environ.get("SM_MINI_DIR") and not (base / "sm-mini").exists():
-        return (base / "sm").expanduser().resolve()
-    return Path(os.environ.get("SM_MINI_DIR") or base / "sm-mini").expanduser().resolve()
+    fallback = base / ("sm-mini" if (base / "sm-mini").exists() else "sm")
+    return Path(os.environ.get("SM_MINI_DIR") or fallback).expanduser().resolve()
 
 
 def plain(text):
     text = ANSI.sub("", text)
-    return "".join(c for c in text if c in "\n\t" or (c.isprintable()))
+    return "".join(c for c in text if c in "\n\t" or c.isprintable())
 
 
 def formatted(text):
@@ -230,7 +229,6 @@ def read_entry(path):
     if saved_at.tzinfo is None:
         raise ValueError(f"Snapshot timestamp needs a timezone: {path}")
     if entry["version"] in (1, 2):
-        validate_window(entry, path)
         # Expose old snapshots as dated, single-window groups without modifying
         # them. The suffix distinguishes legacy --all saves from the same second.
         window = {key: entry[key] for key in ("cwd", "title", "text", "nvim") if key in entry}
@@ -398,23 +396,18 @@ def save(args):
     if failures:
         raise RuntimeError("Snapshot not saved; previous snapshot unchanged.\n" + "\n".join(failures))
 
-    # Capture first, then serialize name lookup and atomic publication. Two
-    # simultaneous saves cannot create duplicate names or overwrite a dated save.
+    # Serialize automatic name allocation and publish each revision atomically.
     with storage_lock() as directory:
-        saved = entries()
         now = datetime.now(timezone.utc)
         name = args.name or date_name(now)
         if args.name is None:
-            names = {entry["name"] for _, entry in saved}
-            suffix = 2
+            names = {entry["name"] for _, entry in entries()}
+            base_name, suffix = name, 2
             while name in names:
-                name = f"{date_name(now)}-{suffix}"
+                name = f"{base_name}-{suffix}"
                 suffix += 1
-        matches = [(path, entry) for path, entry in saved if entry["name"] == name]
-        if len(matches) > 1:
-            raise RuntimeError(f"Ambiguous name: {name}; delete duplicates by ID first.")
         ident = now.strftime("%Y%m%dT%H%M%S%fZ") + "-" + uuid.uuid4().hex[:8]
-        target = matches[0][0] if matches else directory / (ident + ".json")
+        target = directory / (ident + ".json")
         entry = dict(version=3, name=name, saved_at=now.isoformat(timespec="microseconds"), windows=captured)
         temporary = None
         try:
@@ -428,8 +421,7 @@ def save(args):
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
-    print(f"{'Updated' if matches else 'Saved'} {name}: {summary(entry)} ({target.stem})")
-    return len(windows)
+    print(f"Saved {name}: {summary(entry)} ({target.stem})")
 
 
 def label(entry):
@@ -447,19 +439,10 @@ def picker_rows(saved):
             for path, entry in saved]
 
 
-def pick(saved, action):
+def pick_row(rows, action, preview, header, bindings=()):
     picker = shutil.which("fzfwp") or shutil.which("fzf")
     if not picker:
         raise RuntimeError(f"Install fzf to use the picker, or use sm {action} ID.")
-    rows = picker_rows(saved)
-    preview = shlex.join([sys.executable, SCRIPT, "_preview"]) + " {1}"
-    header = f"Enter: {action} | Esc: cancel"
-    bindings = []
-    if action == "restore":
-        delete = shlex.join([sys.executable, SCRIPT, "delete"]) + " {1} >/dev/null"
-        refresh = shlex.join([sys.executable, SCRIPT, "_rows"])
-        bindings.append(f"--bind=delete:reload-sync({delete}; {refresh})")
-        header = "Enter: restore | Delete: delete snapshot | Esc: cancel"
     env = os.environ.copy()
     env["SM_DIR"] = str(state_dir())
     result = subprocess.run(
@@ -468,35 +451,54 @@ def pick(saved, action):
          f"--header={header}", *bindings],
         input="\n".join(rows) + "\n", text=True, stdout=subprocess.PIPE, env=env)
     if result.returncode in (1, 130):
-        return []
+        return None
     if result.returncode:
         raise RuntimeError(f"Picker exited with status {result.returncode}")
-    ident = result.stdout.split("\t", 1)[0].strip()
-    return [snapshot(ident)]
+    return result.stdout.split("\t", 1)[0].strip()
 
 
-def restore(saved, no_nvim=False, here=False):
+def pick(saved, action):
+    preview = shlex.join([sys.executable, SCRIPT, "_preview"]) + " {1}"
+    header = f"Enter: {action} | Esc: cancel"
+    bindings = []
+    if action == "restore":
+        delete = shlex.join([sys.executable, SCRIPT, "delete"]) + " {1} >/dev/null"
+        refresh = shlex.join([sys.executable, SCRIPT, "_rows"])
+        bindings.append(f"--bind=delete:reload-sync({delete}; {refresh})")
+        header = "Enter: choose windows | Delete: delete revision | Esc: cancel"
+    ident = pick_row(picker_rows(saved), action, preview, header, bindings)
+    return [snapshot(ident)] if ident else []
+
+
+def pick_window(path, entry, here=False):
+    rows = ["0\tAll windows"]
+    use_saved_workspace = bool(os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")) and not here
+    for index, window in enumerate(entry["windows"], 1):
+        workspace = window.get("workspace") if use_saved_workspace else None
+        destination = f"ws {one_line(workspace['name'])}" if workspace else "current ws"
+        rows.append(f"{index}\t{index}: [{destination}] {label(window)} ({one_line(window['cwd'])})")
+    preview = shlex.join([sys.executable, SCRIPT, "_preview", path.stem]) + " {1}"
+    choice = pick_row(rows, "Windows", preview, "Enter: restore selected | Esc: cancel")
+    return int(choice) if choice is not None else None
+
+
+def restore(saved, no_nvim=False, here=False, window_number=0):
     failures = []
     shell = os.environ.get("SHELL") or pwd.getpwuid(os.getuid()).pw_shell or "/bin/sh"
-    windows = [(path, group, index, window) for path, group in saved
-               for index, window in enumerate(group["windows"])]
+    windows = [(group, index, window) for _, group in saved
+               for index, window in enumerate(group["windows"])
+               if not window_number or index + 1 == window_number]
     use_hypr = bool(os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")) and not here
-    if not here and not use_hypr and any("workspace" in entry for _, _, _, entry in windows):
+    if not here and not use_hypr and any("workspace" in entry for _, _, entry in windows):
         print("sm: Not running under Hyprland; restoring on the current workspace.", file=sys.stderr)
-    for path, group, index, entry in windows:
+    for group, index, entry in windows:
         handoff = None
         marker = None
         launched_id = None
         try:
             if not Path(entry["cwd"]).is_dir():
                 raise RuntimeError(f"Directory no longer exists: {entry['cwd']}")
-            if not no_nvim and "nvim" in entry:
-                if not shutil.which("nvim"):
-                    raise RuntimeError("Neovim is not installed; use restore --no-nvim")
-                if not Path(entry["nvim"]["cwd"]).is_dir():
-                    raise RuntimeError("Neovim directory no longer exists; use restore --no-nvim")
-            # A named snapshot can be updated/deleted before the new window
-            # starts. Hand off a private, immutable copy of this window instead.
+            # Hand replay a private copy in case the revision is deleted.
             with tempfile.NamedTemporaryFile(mode="w", prefix="sm-restore-", suffix=".json",
                                              delete=False, encoding="utf-8") as stream:
                 handoff = Path(stream.name)
@@ -510,19 +512,18 @@ def restore(saved, no_nvim=False, here=False):
             launched_id = remote("launch", "--type=os-window", f"--cwd={entry['cwd']}",
                    "--os-window-class=kitty",
                    *placement_args,
-                   sys.executable, SCRIPT, "_replay", str(handoff), shell, "--consume",
-                   *(["--no-nvim"] if no_nvim else []))
+                   sys.executable, SCRIPT, "_replay", str(handoff), shell,
+                   *(["--no-nvim"] if no_nvim else [])).strip()
             handoff = None  # The replay process removes its copy after reading.
             if marker:
                 place_window(marker, entry["workspace"])
             print(f"Restored {group['name']} [{index + 1}]: {label(entry)} ({one_line(entry['cwd'])})")
-        except (OSError, RuntimeError) as error:
+        except (OSError, RuntimeError, ValueError) as error:
             failures.append(f"{group['name']} [{index + 1}]: {error}")
         finally:
-            if marker:
+            if marker and launched_id and launched_id.isdigit():
                 try:
-                    if launched_id is not None and str(launched_id).strip().isdigit():
-                        remote("set-window-title", "--match", f"id:{str(launched_id).strip()}")
+                    remote("set-window-title", "--match", f"id:{launched_id}")
                 except (OSError, RuntimeError) as error:
                     failures.append(f"{group['name']}: Could not clear restore title: {error}")
             if handoff is not None:
@@ -537,18 +538,18 @@ def snapshot(selector):
         if path.is_file():
             return path, read_entry(path)
     else:
-        matches = [(path, entry) for path, entry in entries() if entry["name"] == selector]
-        if len(matches) == 1:
-            return matches[0]
-        if len(matches) > 1:
-            raise RuntimeError(f"Ambiguous snapshot name: {one_line(selector)}; use an ID from sm list.")
+        for path, entry in entries():
+            if entry["name"] == selector:
+                return path, entry
     raise RuntimeError(f"Snapshot not found: {one_line(selector)}; use sm list.")
 
 
 def replay(args):
-    group = read_entry(Path(args.path))
-    if args.consume:
-        Path(args.path).unlink()
+    path = Path(args.path)
+    try:
+        group = read_entry(path)
+    finally:
+        path.unlink(missing_ok=True)
     entry = group["windows"][0]
     os.chdir(entry["cwd"])
     print(formatted(entry["text"]), end="")
@@ -581,10 +582,13 @@ def main(argv=None):
                 print(row)
         elif argv[0] == "_preview":
             parser.add_argument("selector")
+            parser.add_argument("window", nargs="?", type=int, default=0)
             args = parser.parse_args(argv[1:])
             _, entry = snapshot(args.selector)
             print(f"{entry['name']} — {summary(entry)}\nSaved {entry['saved_at']}\n")
             for index, window in enumerate(entry["windows"], 1):
+                if args.window and index != args.window:
+                    continue
                 print(f"--- Window {index}: {label(window)} ({one_line(window['cwd'])}) ---")
                 if "workspace" in window:
                     print(f"Workspace: {one_line(window['workspace']['name'])}")
@@ -592,7 +596,6 @@ def main(argv=None):
         else:
             parser.add_argument("path")
             parser.add_argument("shell")
-            parser.add_argument("--consume", action="store_true")
             parser.add_argument("--no-nvim", action="store_true")
             replay(parser.parse_args(argv[1:]))
         return
@@ -603,22 +606,26 @@ def main(argv=None):
                "Neovim sessions preserve layout, not unwritten buffer contents.")
     commands = parser.add_subparsers(dest="command", required=True)
     saving = commands.add_parser("save", help="Save the current Kitty terminal")
-    saving.add_argument("name", nargs="?", help="Create/update this name; default: local date and time")
+    saving.add_argument("name", nargs="?", help="Save a new revision under this name; default: local date and time")
     saving.add_argument("--no-nvim", action="store_true", help="Save only the terminal transcript")
     saving.add_argument("--no-workspaces", action="store_true", help="Do not capture Hyprland workspace placement")
     group = saving.add_mutually_exclusive_group()
     group.add_argument("--all", action="store_true", help="Save all windows in this Kitty instance as one snapshot")
     group.add_argument("--window-id", type=int, help="Kitty window ID (for keybindings)")
-    restoring = commands.add_parser("restore", help="Restore every window in a snapshot")
+    restoring = commands.add_parser("restore", help="Restore all or one window from a snapshot")
     group = restoring.add_mutually_exclusive_group()
-    group.add_argument("selector", nargs="?", metavar="NAME_OR_ID", help="Snapshot name or ID; omit to pick with fzf")
+    group.add_argument("selector", nargs="?", metavar="NAME_OR_ID", help="Latest revision by name, or exact revision ID; omit to pick with fzf")
     group.add_argument("--all", action="store_true", help="Restore every saved snapshot")
     restoring.add_argument("--no-nvim", action="store_true", help="Restore only the terminal transcript")
+    restoring.add_argument("--window", type=int, metavar="NUMBER", help="Restore a single window by its 1-based number (requires a name or ID)")
     restoring.add_argument("--here", action="store_true", help="Ignore saved workspaces and restore here")
     commands.add_parser("list", help="List saved snapshots")
     deleting = commands.add_parser("delete", help="Delete a snapshot (does not close running windows)")
-    deleting.add_argument("selector", nargs="?", metavar="NAME_OR_ID", help="Snapshot name or ID; omit to pick with fzf")
+    deleting.add_argument("selector", nargs="?", metavar="NAME_OR_ID", help="Latest revision by name, or exact revision ID; omit to pick with fzf")
     args = parser.parse_args(argv)
+    if args.command == "restore" and args.window is not None:
+        if not args.selector or args.window < 1:
+            parser.error("--window requires a snapshot name or ID and a positive window number")
     if args.command == "save":
         save(args)
     else:
@@ -633,7 +640,16 @@ def main(argv=None):
             if not ident and not getattr(args, "all", False):
                 saved = pick(saved, args.command)
             if args.command == "restore":
-                restore(saved, args.no_nvim, args.here)
+                if not saved:
+                    return
+                window = args.window or 0
+                if window > len(saved[0][1]["windows"]):
+                    raise RuntimeError(f"No window {window} in this revision")
+                if not ident and not args.all and len(saved[0][1]["windows"]) > 1:
+                    window = pick_window(*saved[0], here=args.here)
+                    if window is None:
+                        return
+                restore(saved, args.no_nvim, args.here, window)
             else:
                 with storage_lock():
                     for path, entry in saved:
