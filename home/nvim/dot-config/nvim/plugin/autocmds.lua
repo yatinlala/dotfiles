@@ -45,13 +45,13 @@ vim.api.nvim_create_autocmd("FileType", {
 
 -- [ TERMINAL ]
 
-vim.api.nvim_create_autocmd({ "TermOpen", "BufEnter" }, {
-    group = augroup("terminal_autoinsert"),
-    pattern = "term://*",
-    callback = function()
-        vim.cmd("startinsert")
-    end,
-})
+-- vim.api.nvim_create_autocmd({ "TermOpen", "BufEnter" }, {
+--     group = augroup("terminal_autoinsert"),
+--     pattern = "term://*",
+--     callback = function()
+--         vim.cmd("startinsert")
+--     end,
+-- })
 
 -- :h terminal-scrollback-pager
 -- vim.api.nvim_create_user_command("TermHl", function()
