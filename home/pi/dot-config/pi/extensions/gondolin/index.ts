@@ -621,7 +621,7 @@ export default function (pi: ExtensionAPI) {
 			? event.systemPrompt.replace(localLine, guestLine)
 			: `${event.systemPrompt}\n\n${guestLine}`;
 		return {
-			systemPrompt: `${systemPrompt.replaceAll(piSource, GUEST_PI)}\n\n${GUEST_CONFIG} is read-only. Sandbox writes cannot be approved or bypassed. To modify Pi configuration, use host_bash with a narrow, explicit command targeting the host config path; Pi requires user approval for every invocation. Never make the mount writable. Host config mount source: ${configSource ?? "not mounted"}.`,
+			systemPrompt: `${systemPrompt.replaceAll(piSource, GUEST_PI)}\n\n${GUEST_CONFIG} is read-only. Sandbox writes cannot be approved or bypassed. Prefer host_edit for straightforward edits to existing Pi config files. Use host_bash when a shell command is a better fit, targeting the host config path explicitly. Both require user approval for every invocation. Never make the mount writable. Host config mount source: ${configSource ?? "not mounted"}.`,
 		};
 	});
 }

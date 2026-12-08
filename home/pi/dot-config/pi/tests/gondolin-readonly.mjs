@@ -26,9 +26,10 @@ try {
   const source = await fs.readFile(new URL('../extensions/gondolin/index.ts', import.meta.url), 'utf8');
   assert.ok(source.includes('[GUEST_CONFIG]: new ReadonlyProvider(new RealFSProvider(configSource))'));
   const hostTool = await fs.readFile(new URL('../extensions/host-bash.ts', import.meta.url), 'utf8');
-  assert.ok(hostTool.indexOf('await ctx.ui.confirm(') < hostTool.indexOf('return hostBash.execute('));
+  const approval = hostTool.indexOf('await reviewHostChange(ctx, {');
+  assert.ok(approval >= 0 && approval < hostTool.indexOf('return hostBash.execute('));
   assert.ok(hostTool.includes('if (!ctx.hasUI)'));
-  assert.ok(hostTool.includes('if (!approved) throw'));
+  assert.ok(hostTool.includes('if (!approved || signal?.aborted) throw'));
   console.log('PASS: config mount is read-only; provider rejects mutations; host tool retains approval checks');
 } finally {
   await fs.rm(root, { recursive: true, force: true });
