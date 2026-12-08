@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+"""BOOX Go 10.3 preset; extra Moreland arguments override these defaults."""
+import json
+import math
+import os
+import subprocess
+import sys
+
+monitors = json.loads(subprocess.check_output(["hyprctl", "monitors", "-j"]))
+monitors = [m for m in monitors if m["name"] != "moreland" and not m.get("disabled", False)]
+
+def bottom(m):
+    height = m["width"] if m.get("transform", 0) % 2 else m["height"]
+    return m["y"] + math.ceil(height / m["scale"])
+
+anchor = max(monitors, key=bottom) if monitors else None
+x, y = (anchor["x"], bottom(anchor)) if anchor else (0, 0)
+os.execvp("xdg-launch", [
+    "xdg-launch", "moreland", "--max-width", "1280", "--fps", "30", "--bitrate", "6000",
+    "--position", str(x), "--position-y", str(y), *sys.argv[1:],
+])

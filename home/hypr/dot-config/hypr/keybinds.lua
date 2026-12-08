@@ -31,6 +31,11 @@ local function bindgeneric(keys, cmd)
 end
 
 bindexec({ mod, "Return" }, "kitty -1")
+-- TODO this is a lazy hack. we can just check if on ws8 and moreland monitor enabled
+bindexec(
+	{ mod, mod2, "Return" },
+	"kitty --class eink-kitty " .. "-o background=#ffffff " .. "-o foreground=#000000 " .. "-o cursor=#000000 " .. "-o background_opacity=1"
+)
 bindexec({ mod, "SHIFT", "Return" }, "ghostty")
 bindgeneric({ mod, "Q" }, hl.dsp.window.close())
 

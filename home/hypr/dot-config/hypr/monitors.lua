@@ -6,6 +6,15 @@
 hl.monitor({ output = "", mode = "preferred", position = "auto", scale = "1" })
 
 local laptop_screen_name = "eDP-1"
+
+hl.monitor({ output = "moreland", mode = "1280x960@30", position = "auto-down", scale = 1 })
+
+hl.on("monitor.added", function(m)
+	if m.name == "moreland" then
+		hl.dispatch(hl.dsp.workspace.move({ workspace = 8, monitor = "moreland" }))
+		hl.dispatch(hl.dsp.focus({ workspace = 8 }))
+	end
+end)
 -- local scratchpads = require("scratchpads")
 --
 -- local function refresh_delayed()
