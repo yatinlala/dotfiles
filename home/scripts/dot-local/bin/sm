@@ -424,6 +424,31 @@ def save(args):
     print(f"Saved {name}: {summary(entry)} ({target.stem})")
 
 
+def prompt_save(args, argv):
+    if not (os.environ.get("KITTY_LISTEN_ON") or os.environ.get("KITTY_WINDOW_ID")
+            or os.environ.get("SM_KITTY_BACKGROUND")):
+        # Feed Kitty an inline session so the save runs with its remote-control
+        # connection but does not create a terminal window of its own.
+        command = shlex.join([sys.executable, SCRIPT, *argv])
+        subprocess.run(["kitty", "-1", "--session", "-"], text=True, check=True,
+                       input=f"launch --type=background --allow-remote-control "
+                             f"--env SM_KITTY_BACKGROUND=1 {command}\n")
+        return
+    result = subprocess.run(
+        ["rofi", "-dmenu", "-p", "Snapshot name", "-theme-str",
+         'configuration { filter: "default"; }'],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
+    args.name = result.stdout.rstrip("\n")
+    if result.returncode or not args.name:
+        return
+    try:
+        save(args)
+    except (OSError, RuntimeError, ValueError) as error:
+        subprocess.run(["notify-send", "-u", "critical", "Terminal save failed", str(error)])
+        raise
+    subprocess.run(["notify-send", "Saved snapshot", args.name])
+
+
 def label(entry):
     return ("[nvim] " if "nvim" in entry else "") + one_line(entry["title"])
 
@@ -607,6 +632,7 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     saving = commands.add_parser("save", help="Save the current Kitty terminal")
     saving.add_argument("name", nargs="?", help="Save a new revision under this name; default: local date and time")
+    saving.add_argument("--prompt", action="store_true", help="Ask for the snapshot name in Rofi")
     saving.add_argument("--no-nvim", action="store_true", help="Save only the terminal transcript")
     saving.add_argument("--no-workspaces", action="store_true", help="Do not capture Hyprland workspace placement")
     group = saving.add_mutually_exclusive_group()
@@ -627,7 +653,12 @@ def main(argv=None):
         if not args.selector or args.window < 1:
             parser.error("--window requires a snapshot name or ID and a positive window number")
     if args.command == "save":
-        save(args)
+        if args.prompt:
+            if args.name is not None:
+                parser.error("--prompt cannot be combined with a snapshot name")
+            prompt_save(args, argv)
+        else:
+            save(args)
     else:
         ident = getattr(args, "selector", None)
         saved = [snapshot(ident)] if ident else entries()
@@ -660,7 +691,7 @@ def main(argv=None):
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, RuntimeError, ValueError) as error:
+    except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:
         print(f"sm: {error}", file=sys.stderr)
         sys.exit(1)
     except KeyboardInterrupt:

@@ -308,7 +308,7 @@ bindexec({ mod, "SHIFT", "d" }, "handy --cancel")
 bindexec({ mod, "v" }, "kitty --app-id org.yatin.fzfpopup -e fuzzy_video")
 -- Share the normal instance so restored windows remain reachable by save-all.
 bindexec({ mod, "slash" }, "kitty -1 --class org.yatin.fzfpopup -o allow_remote_control=yes sm restore")
-bindexec({ mod, "SHIFT", "slash" }, "kitty -1 --session ~/.config/kitty/sm-save-all.session")
+bindexec({ mod, "SHIFT", "slash" }, "sm save --all --prompt")
 
 bindexec({ mod, "m" }, "gtk-launch mpv")
 bindexec({ mod, "n" }, "gtk-launch brave-nlkdodakkfmmlodmicoknbiaipomggoe-Default")
