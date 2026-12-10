@@ -21,7 +21,7 @@ async function acquireOnce(config, onLost) {
     if (!['ECONNREFUSED', 'ENOENT'].includes(error.code)) throw error;
     const log = await open(address.log, 'a', 0o600);
     try {
-      const broker = spawn(process.release?.name === 'node' ? process.execPath : 'node',
+      const broker = spawn('node',
         [fileURLToPath(new URL('./broker.mjs', import.meta.url))], {
           detached: true, stdio: ['ignore', log.fd, log.fd],
           env: { ...process.env, PI_LLAMA_BROKER_CONFIG: JSON.stringify(config) },
