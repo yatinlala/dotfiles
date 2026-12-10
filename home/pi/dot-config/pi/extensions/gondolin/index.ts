@@ -617,8 +617,22 @@ export default function (pi: ExtensionAPI) {
 		const systemPrompt = event.systemPrompt.includes(localLine)
 			? event.systemPrompt.replace(localLine, guestLine)
 			: `${event.systemPrompt}\n\n${guestLine}`;
+		// Rewrite only advertised skill locations, not the host paths Pi uses to load skills.
+		const escapeXml = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&apos;");
+		const skillLocations = new Map<string, string>();
+		for (const { filePath } of event.systemPromptOptions.skills ?? []) {
+			if (isInsideHostPath(localCwd, filePath)) {
+				skillLocations.set(escapeXml(filePath), escapeXml(hostPathToGuest(localCwd, filePath)));
+			} else if (configSource && isInsideHostPath(configSource, filePath)) {
+				skillLocations.set(escapeXml(filePath), escapeXml(path.posix.join(GUEST_CONFIG, toPosix(path.relative(configSource, filePath)))));
+			}
+		}
+		const guestPrompt = systemPrompt.replace(/<location>([^<]*)<\/location>/g, (tag, location: string) => {
+			const guestLocation = skillLocations.get(location);
+			return guestLocation ? `<location>${guestLocation}</location>` : tag;
+		});
 		return {
-			systemPrompt: `${systemPrompt.replaceAll(piSource, GUEST_PI)}\n\n${GUEST_CONFIG} is read-only. Sandbox writes cannot be approved or bypassed. Prefer host_edit for straightforward edits to existing Pi config files. Use host_bash when a shell command is a better fit, targeting the host config path explicitly. Both require user approval for every invocation. Never make the mount writable. Host config mount source: ${configSource ?? "not mounted"}.`,
+			systemPrompt: `${guestPrompt.replaceAll(piSource, GUEST_PI)}\n\n${GUEST_CONFIG} is read-only. Sandbox writes cannot be approved or bypassed. Prefer host_edit for straightforward edits to existing Pi config files. Use host_bash when a shell command is a better fit, targeting the host config path explicitly. Both require user approval for every invocation. Never make the mount writable. Host config mount source: ${configSource ?? "not mounted"}.`,
 		};
 	});
 }
