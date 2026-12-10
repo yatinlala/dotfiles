@@ -1,5 +1,7 @@
 Speak clearly and concisely.
 
+When you need to search the web, use `uvx ddgs text -q "your query" -m 5`.
+
 Exclude `.git` and `node_modules` from recursive configuration searches
 unless explicitly inspecting them.
 
