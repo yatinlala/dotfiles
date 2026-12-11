@@ -1,5 +1,5 @@
 import { CustomEditor, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { matchesKey, truncateToWidth, visibleWidth, type TuiAltScreen } from "@earendil-works/pi-tui";
+import { matchesKey, sliceByColumn, truncateToWidth, visibleWidth, type TuiAltScreen } from "@earendil-works/pi-tui";
 
 type Mode = "normal" | "insert";
 type Operator = "delete" | "change" | undefined;
@@ -14,6 +14,9 @@ class VimEditor extends CustomEditor {
   private pendingReplace = false;
   private lastFind?: Find;
   private pendingG = false;
+  gondolinLabel?: () => string | undefined;
+
+  refreshStatus(): void { this.redraw(); }
 
   /** Handle scrolling where Pi has already routed input to this editor.
    * Viewport input listeners run BEFORE extension listeners, so translating
@@ -263,7 +266,7 @@ class VimEditor extends CustomEditor {
   }
 
   render(width: number): string[] {
-    const lines = super.render(width);
+    const lines = [...super.render(width)];
     if (lines.length === 0) return lines;
     const pending = this.operator === "delete"
       ? " d"
@@ -274,18 +277,36 @@ class VimEditor extends CustomEditor {
           : this.pendingG ? " g" : "";
     const label = ` ${this.mode.toUpperCase()}${pending} `;
     const last = lines.length - 1;
-    if (visibleWidth(lines[last]!) >= label.length) {
-      lines[last] = truncateToWidth(lines[last]!, width - label.length, "") + label;
+    const borderWidth = visibleWidth(lines[last]!);
+    if (borderWidth >= label.length) {
+      const border = truncateToWidth(lines[last]!, width - label.length, "");
+      const gondolin = this.gondolinLabel?.();
+      const gondolinWidth = gondolin ? visibleWidth(gondolin) : 0;
+      const start = Math.floor((width - gondolinWidth) / 2);
+      const end = start + gondolinWidth;
+      const borderEnd = visibleWidth(border);
+      lines[last] = gondolin && start > 0 && end < borderEnd
+        ? sliceByColumn(border, 0, start) + gondolin + sliceByColumn(border, end, borderEnd - end) + label
+        : border + label;
     }
     return lines;
   }
 }
 
 export default function (pi: ExtensionAPI) {
+  let gondolinId: string | undefined;
+  let editor: VimEditor | undefined;
+  pi.events.on("gondolin:vm-id", (id) => {
+    gondolinId = typeof id === "string" ? id : undefined;
+    editor?.refreshStatus();
+  });
   pi.on("session_start", (_event, ctx) => {
     if (ctx.mode !== "tui") return;
-    ctx.ui.setEditorComponent((tui, theme, keybindings) =>
-      new VimEditor(tui, theme, keybindings),
-    );
+    ctx.ui.setEditorComponent((tui, theme, keybindings) => {
+      editor = new VimEditor(tui, theme, keybindings);
+      editor.gondolinLabel = () => gondolinId ? ctx.ui.theme.fg("accent", ` Gondolin: ${gondolinId} `) : undefined;
+      return editor;
+    });
   });
+  pi.on("session_shutdown", () => { editor = undefined; });
 }

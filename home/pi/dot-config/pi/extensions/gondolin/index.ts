@@ -400,6 +400,17 @@ export default function (pi: ExtensionAPI) {
 	let vmStarting: Promise<VM> | undefined;
 	let shellPath = "/bin/sh";
 
+	function showVmId(ctx: ExtensionContext | undefined, activeVm: VM): void {
+		if (!ctx) return;
+		const id = activeVm.id.slice(0, 8);
+		if (ctx.mode === "tui") {
+			pi.events.emit("gondolin:vm-id", id);
+			ctx.ui.setStatus("gondolin", undefined);
+		} else {
+			ctx.ui.setStatus("gondolin", ctx.ui.theme.fg("accent", `Gondolin: ${id}`));
+		}
+	}
+
 	async function startVm(ctx?: ExtensionContext): Promise<VM> {
 		ctx?.ui.setStatus("gondolin", ctx.ui.theme.fg("accent", `Gondolin: starting ${GUEST_WORKSPACE}`));
 		const mounts = {
@@ -416,10 +427,7 @@ export default function (pi: ExtensionAPI) {
 		const bashProbe = await created.exec(["/bin/sh", "-lc", "command -v bash || true"]);
 		shellPath = bashProbe.stdout.trim() || "/bin/sh";
 		vm = created;
-		ctx?.ui.setStatus(
-			"gondolin",
-			ctx.ui.theme.fg("accent", `Gondolin: ${created.id.slice(0, 8)} (${GUEST_WORKSPACE})`),
-		);
+		showVmId(ctx, created);
 		ctx?.ui.notify(`Gondolin VM ready. ${localCwd} is mounted at ${GUEST_WORKSPACE}.`, "info");
 		return created;
 	}
@@ -451,7 +459,8 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("session_start", async (_event, ctx) => {
-		await ensureVm(ctx);
+		const activeVm = await ensureVm(ctx);
+		if (sandboxEnabled) showVmId(ctx, activeVm);
 	});
 
 	pi.on("session_shutdown", async (_event, ctx) => {
@@ -459,6 +468,7 @@ export default function (pi: ExtensionAPI) {
 		vm = undefined;
 		vmStarting = undefined;
 		if (!activeVm) return;
+		pi.events.emit("gondolin:vm-id", undefined);
 		ctx.ui.setStatus("gondolin", ctx.ui.theme.fg("muted", "Gondolin: stopping"));
 		try {
 			await activeVm.close();
@@ -488,9 +498,10 @@ export default function (pi: ExtensionAPI) {
 				// Commit the mode only after the VM is ready.
 				const activeVm = await ensureVm(ctx);
 				sandboxEnabled = true;
-				ctx.ui.setStatus("gondolin", ctx.ui.theme.fg("accent", `Gondolin: ${activeVm.id.slice(0, 8)} (${GUEST_WORKSPACE})`));
+				showVmId(ctx, activeVm);
 			} else {
 				sandboxEnabled = false;
+				pi.events.emit("gondolin:vm-id", undefined);
 				// Keep the VM alive so guest-only files survive a temporary switch.
 				ctx.ui.setStatus("gondolin", ctx.ui.theme.fg("warning", "Sandbox OFF: host tools"));
 			}
