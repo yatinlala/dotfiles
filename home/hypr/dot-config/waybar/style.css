@@ -62,6 +62,7 @@ tooltip {
 #tray,
 #wireplumber,
 #workspaces,
+#custom-todo,
 #custom-weather,
 #custom-charge_threshold {
   background: #32302f;
@@ -73,15 +74,12 @@ tooltip {
   border-radius: 6px;
 }
 
-#custom-todo {
-  background: #32302f;
-  /* background: #2a4c1f; */
-  padding: 0 0.324em;
-  margin-right: 2px;
-  margin-left: 2px;
-  margin-top: 5px;
-  margin-bottom: 5px;
-  border-radius: 6px;
+#custom-todo.done {
+  color: #b8bb26;
+}
+
+#custom-todo.overdue {
+  color: #fe8019;
 }
 
 #custom-hypridle_toggle {

@@ -142,11 +142,13 @@
 	//	"interval": 1
 	//},
 	"custom/todo": {
-		"format": "{}",
-		"format": "<span font='13'>{}</span>",
-		"exec": "$HOME/.config/waybar/modules/todos.sh",
-		"interval": 10,
-		"tooltip": false
+		"format": "󰄱  {}",
+		"exec": "$HOME/.local/bin/slop-assistant --today-count",
+		"return-type": "json",
+		"escape": true,
+		"interval": 60,
+		"signal": 8,
+		"on-click": "$HOME/.local/bin/slop-assistant --today"
 	},
 	// "custom/hypridle_toggle": {
 	// 	"format": "<span font='13'>{}</span>",

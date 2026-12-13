@@ -10,10 +10,10 @@
       "privacy",
       "power-profiles-daemon",
       "idle_inhibitor",
+      "custom/todo",
       "custom/weather",
       "custom/charge_threshold",
       // "mpd",
-      // "custom/todo",
       "custom/scratchpad_tracking",
       "tray",
       "backlight",
@@ -31,6 +31,7 @@
       "~/.config/waybar/common.jsonc"
     ],
     "modules-right": [
+      "custom/todo",
       "custom/weather",
       "power-profiles-daemon",
       "privacy",
