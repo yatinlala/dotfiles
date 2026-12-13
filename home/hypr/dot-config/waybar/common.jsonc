@@ -142,7 +142,7 @@
 	//	"interval": 1
 	//},
 	"custom/todo": {
-		"format": "󰄱  {}",
+		"format": "  {}",
 		"exec": "$HOME/.local/bin/slop-assistant --today-count",
 		"return-type": "json",
 		"escape": true,
