@@ -109,7 +109,7 @@ export default function(pi: ExtensionAPI) {
     pi.registerCommand('remote-control', { description: 'Share this session with Slop (/remote-control off to stop)', handler: async (args, ctx) => {
         if (args.trim() === 'off') { off(); ctx.ui.setStatus('slop', undefined); return; }
         if (active) return;
-        const config = (name: string) => readFileSync(`${homedir()}/.config/videosync/${name}`, 'utf8').trim();
+        const config = (name: string) => readFileSync(`${homedir()}/.config/slop/${name}`, 'utf8').trim();
         active = new AbortController();
         ctx.ui.setStatus('slop', 'Slop: connecting');
         void share(ctx, active.signal, `${config('endpoint')}/pi/${randomUUID()}`, config('pi.token'));
