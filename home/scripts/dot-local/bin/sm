@@ -11,6 +11,7 @@ from pathlib import Path
 import pwd
 import re
 import shlex
+import select
 import shutil
 import subprocess
 import sys
@@ -430,10 +431,44 @@ def prompt_save(args, argv):
         # Feed Kitty an inline session so the save runs with its remote-control
         # connection but does not create a terminal window of its own.
         command = shlex.join([sys.executable, SCRIPT, *argv])
-        subprocess.run(["kitty", "-1", "--session", "-"], text=True, check=True,
-                       input=f"launch --type=background --allow-remote-control "
-                             f"--env SM_KITTY_BACKGROUND=1 {command}\n")
+        # kitty -1 returns as soon as the launch is handed over, so wait on a
+        # FIFO the background save closes when it finishes or is cancelled.
+        with tempfile.TemporaryDirectory(prefix="sm-") as directory:
+            fifo = os.path.join(directory, "done")
+            os.mkfifo(fifo, 0o600)
+            # Open the read end before launching so the child can never signal
+            # before we listen. Linux reports POLLHUP only once a writer has
+            # connected and closed, so poll waits for the child.
+            reader = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+            try:
+                subprocess.run(["kitty", "-1", "--session", "-"], text=True, check=True,
+                               input=f"launch --type=background --allow-remote-control "
+                                     f"--env SM_KITTY_BACKGROUND=1 "
+                                     f"--env {shlex.quote('SM_DONE_FIFO=' + fifo)} {command}\n")
+                poller = select.poll()
+                poller.register(reader, select.POLLIN | select.POLLHUP)
+                poller.poll()
+            finally:
+                os.close(reader)
         return
+    try:
+        prompt_and_save(args)
+    finally:
+        signal_done()
+
+
+def signal_done():
+    fifo = os.environ.pop("SM_DONE_FIFO", None)
+    if not fifo:
+        return
+    try:
+        # Nonblocking: if the waiting parent is gone, fail instead of hanging.
+        os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))
+    except OSError:
+        pass
+
+
+def prompt_and_save(args):
     result = subprocess.run(
         ["rofi", "-dmenu", "-p", "Snapshot name", "-theme-str",
          'configuration { filter: "default"; }'],

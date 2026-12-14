@@ -26,6 +26,8 @@ hl.on("hyprland.start", function()
 	hl.exec_cmd("wpctl set-volume @DEFAULT_AUDIO_SINK@ 20%")
 
 	hl.exec_cmd("swaybg --image ~/pictures/wallpapers/lone-tree.jpg")
+
+	hl.exec_cmd("kitty -1 --class org.yatin.fzfpopup -o allow_remote_control=yes sm restore")
 	-- hl.exec_cmd("hyprctl setcursor Adwaita 24")
 
 	-- exec-once=[workspace special:1 silent] ghostty

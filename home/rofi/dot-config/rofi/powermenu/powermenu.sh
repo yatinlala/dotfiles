@@ -32,7 +32,8 @@ case $chosen in
 $shutdown)
   ans=$(confirm_exit &)
   if [[ $ans == "yes" || $ans == "YES" || $ans == "y" || $ans == "Y" ]]; then
-    hyprshutdown -t 'Restarting...' --post-cmd 'systemctl poweroff'
+    sm save --all --prompt
+    hyprshutdown -t 'Shutting down...' --post-cmd 'systemctl poweroff'
   elif [[ $ans == "no" || $ans == "NO" || $ans == "n" || $ans == "N" ]]; then
     exit 0
   else
@@ -42,6 +43,7 @@ $shutdown)
 $reboot)
   ans=$(confirm_exit &)
   if [[ $ans == "yes" || $ans == "YES" || $ans == "y" || $ans == "Y" ]]; then
+    sm save --all --prompt
     hyprshutdown -t 'Restarting...' --post-cmd 'systemctl reboot'
 
   elif [[ $ans == "no" || $ans == "NO" || $ans == "n" || $ans == "N" ]]; then
