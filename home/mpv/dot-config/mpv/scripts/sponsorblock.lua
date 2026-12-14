@@ -101,9 +101,11 @@ local database_file = options.local_database and utils.join_path(scripts_dir, "s
 local youtube_id = nil
 local ranges = {}
 local init = false
-local segment = { a = 0, b = 0, progress = 0, first = true }
+local segment = {}
 local retrying = false
 local last_skip = { uuid = "", dir = nil }
+local enabled = options.skip
+local speed_before
 local speed_timer = nil
 local fade_timer = nil
 local fade_dir = nil
@@ -283,8 +285,27 @@ function fade_audio(step)
     mp.set_property("volume", new_volume)
 end
 
+local function stop_fast_forward()
+    if speed_timer then
+        speed_timer:kill()
+        speed_timer = nil
+        options.fast_forward = true
+        mp.set_property_number("speed", speed_before)
+    end
+end
+
+local function stop_effects()
+    stop_fast_forward()
+    if fade_timer then fade_timer:kill() end
+    fade_timer = nil
+    if fade_dir ~= nil then
+        fade_dir = nil
+        mp.set_property_number("volume", volume_before)
+    end
+end
+
 function skip_ads(name, pos)
-    if pos == nil then return end
+    if not enabled or pos == nil then return end
     local sponsor_ahead = false
     for uuid, t in pairs(ranges) do
         if (options.fast_forward == uuid or not options.skip_once or not t.skipped) and t.start_time <= pos and t.end_time > pos then
@@ -319,7 +340,11 @@ function skip_ads(name, pos)
             end
             if options.fast_forward ~= false then
                 options.fast_forward = uuid
-                if speed_timer ~= nil then speed_timer:kill() end
+                if speed_timer then
+                    speed_timer:kill()
+                else
+                    speed_before = mp.get_property_number("speed")
+                end
                 speed_timer = mp.add_periodic_timer(1, fast_forward)
             end
             return
@@ -341,11 +366,17 @@ function skip_ads(name, pos)
             fade_timer = mp.add_periodic_timer(.1, function() fade_audio(options.audio_fade_step) end)
         end
     end
-    if options.fast_forward and options.fast_forward ~= true then
-        options.fast_forward = true
-        speed_timer:kill()
-        speed_timer = nil
-        mp.set_property("speed", 1)
+    stop_fast_forward()
+end
+
+local function toggle_enabled()
+    enabled = not enabled
+    if enabled then
+        mp.osd_message("[sponsorblock] enabled for this video")
+        skip_ads("time-pos", mp.get_property_number("time-pos"))
+    else
+        stop_effects()
+        mp.osd_message("[sponsorblock] disabled for this video")
     end
 end
 
@@ -390,9 +421,10 @@ function update()
 end
 
 function file_loaded()
+    enabled = options.skip
     local initialized = init
     ranges = {}
-    segment = { a = 0, b = 0, progress = 0, first = true }
+    segment = {}
     last_skip = { uuid = "", dir = nil }
     chapter_cache = {}
     local video_path = mp.get_property("path", "")
@@ -432,9 +464,7 @@ function file_loaded()
         end
     end
     if initialized then return end
-    if options.skip then
-        mp.observe_property("time-pos", "native", skip_ads)
-    end
+    mp.observe_property("time-pos", "native", skip_ads)
     if options.display_name ~= "" then
         local args = {
             options.python_path,
@@ -467,65 +497,45 @@ function file_loaded()
     update()
 end
 
-function set_segment()
+local input = require("mp.input")
+
+local function mark_segment(boundary)
     if not youtube_id then return end
     local pos = mp.get_property_number("time-pos")
-    if pos == nil then return end
-    if segment.progress > 1 then
-        segment.progress = segment.progress - 2
-    end
-    if segment.progress == 1 then
-        segment.progress = 0
-        segment.b = pos
-        mp.osd_message("[sponsorblock] segment boundary B set, press again for boundary A", 3)
-    else
-        segment.progress = 1
-        segment.a = pos
-        mp.osd_message("[sponsorblock] segment boundary A set, press again for boundary B", 3)
-    end
-    if options.make_chapters and not segment.first then
-        local start_time = math.min(segment.a, segment.b)
-        local end_time = math.max(segment.a, segment.b)
-        if end_time - start_time ~= 0 and end_time ~= 0 then
-            clean_chapters()
-            create_chapter("Preview segment start", start_time)
-            create_chapter("Preview segment end", end_time)
+    if not pos then return end
+    segment[boundary] = pos
+    segment.next_boundary = boundary == "start" and "end" or "start"
+    mp.osd_message("[sponsorblock] segment " .. boundary .. " set")
+    if options.make_chapters then
+        clean_chapters()
+        if segment.start and segment["end"] and segment.start < segment["end"] then
+            create_chapter("Preview segment start", segment.start)
+            create_chapter("Preview segment end", segment["end"])
         end
     end
-    segment.first = false
 end
 
-function select_category(selected)
-    for category in string.gmatch(options.categories, "([^,]+)") do
-        mp.remove_key_binding("select_category_" .. category)
-        mp.remove_key_binding("kp_select_category_" .. category)
-    end
-    submit_segment(selected)
-end
-
-function submit_segment(category)
+local function submit_segment(category)
     if not youtube_id then return end
-    local start_time = math.min(segment.a, segment.b)
-    local end_time = math.max(segment.a, segment.b)
-    if end_time - start_time == 0 or end_time == 0 then
-        mp.osd_message("[sponsorblock] empty segment, not submitting")
-    elseif segment.progress <= 1 then
-        segment.progress = segment.progress + 2
-        local category_list = ""
-        for category_id, category in pairs(all_categories) do
-            local category_title = (category:gsub("^%l", string.upper):gsub("_", " "))
-            category_list = category_list .. category_id .. ": " .. category_title .. "\n"
-            mp.add_forced_key_binding(tostring(category_id), "select_category_" .. category,
-                function() select_category(category) end)
-            mp.add_forced_key_binding("KP" .. tostring(category_id), "kp_select_category_" .. category,
-                function() select_category(category) end)
+    local start_time, end_time = segment.start, segment["end"]
+    if not start_time or not end_time or start_time >= end_time then
+        return mp.osd_message("[sponsorblock] mark a start and a later end first")
+    end
+    if not category then
+        local labels = {}
+        for i, name in ipairs(all_categories) do
+            labels[i] = name:gsub("^%l", string.upper):gsub("_", " ")
         end
-        mp.osd_message(
-        string.format(
-        "[sponsorblock] press a number to select category for segment: %.2d:%.2d:%.2d to %.2d:%.2d:%.2d\n\n" ..
-        category_list .. "\nyou can press Shift+G again for default (Sponsor) or hide this message with g",
-            math.floor(start_time / (60 * 60)), math.floor(start_time / 60 % 60), math.floor(start_time % 60),
-            math.floor(end_time / (60 * 60)), math.floor(end_time / 60 % 60), math.floor(end_time % 60)), 30)
+        local draft = segment
+        return input.select({
+            prompt = "Submit SponsorBlock segment as:",
+            items = labels,
+            submit = function(i)
+                if segment == draft and segment.start == start_time and segment["end"] == end_time then
+                    submit_segment(all_categories[i])
+                end
+            end,
+        })
     else
         mp.osd_message("[sponsorblock] submitting segment...", 30)
         local submit
@@ -548,7 +558,7 @@ function submit_segment(category)
             submit = utils.subprocess({ args = args })
         end
         if string.match(submit.stdout, "success") then
-            segment = { a = 0, b = 0, progress = 0, first = true }
+            segment = {}
             mp.osd_message("[sponsorblock] segment submitted")
             if options.make_chapters then
                 clean_chapters()
@@ -561,24 +571,77 @@ function submit_segment(category)
             mp.osd_message("[sponsorblock] segment submission failed, server is down. try again", 5)
         elseif string.match(submit.stdout, "400") then
             mp.osd_message("[sponsorblock] segment submission failed, impossible inputs", 5)
-            segment = { a = 0, b = 0, progress = 0, first = true }
+            segment = {}
         elseif string.match(submit.stdout, "429") then
             mp.osd_message("[sponsorblock] segment submission failed, rate limited. try again", 5)
         elseif string.match(submit.stdout, "409") then
             mp.osd_message("[sponsorblock] segment already submitted", 3)
-            segment = { a = 0, b = 0, progress = 0, first = true }
+            segment = {}
         else
             mp.osd_message("[sponsorblock] segment submission failed", 5)
         end
     end
 end
 
+local function timestamp(pos)
+    if not pos then return "" end
+    return string.format(" (%02d:%02d:%06.3f)", math.floor(pos / 3600), math.floor(pos / 60) % 60, pos % 60)
+end
+
+local function open_menu()
+    if not youtube_id then
+        return mp.osd_message("[sponsorblock] no YouTube video detected")
+    end
+    local draft = segment
+    input.select({
+        prompt = "SponsorBlock:",
+        items = {
+            "Mark segment start" .. timestamp(segment.start),
+            "Mark segment end" .. timestamp(segment["end"]),
+            "Clear segment",
+            "Submit segment…",
+            "Upvote last skip",
+            "Downvote last skip",
+            enabled and "Disable SponsorBlock for this video" or "Enable SponsorBlock for this video",
+        },
+        submit = function(i)
+            if segment ~= draft then return end
+            if i == 1 then
+                mark_segment("start")
+            elseif i == 2 then
+                mark_segment("end")
+            elseif i == 3 then
+                segment = {}
+                if options.make_chapters then clean_chapters() end
+                mp.osd_message("[sponsorblock] segment cleared")
+            elseif i == 4 then
+                submit_segment()
+            elseif i == 5 then
+                vote("1")
+            elseif i == 6 then
+                vote("0")
+            elseif i == 7 then
+                toggle_enabled()
+            end
+        end,
+    })
+end
+
 mp.register_event("file-loaded", file_loaded)
-mp.add_key_binding("ctrl+g", "set_segment", set_segment)
-mp.add_key_binding("G", "submit_segment", submit_segment)
--- mp.add_key_binding("h", "upvote_segment", function() return vote("1") end)
--- mp.add_key_binding("H", "downvote_segment", function() return vote("0") end)
--- Bindings below are for backwards compatibility and could be removed at any time
+mp.register_event("end-file", function()
+    stop_effects()
+    enabled = false
+    youtube_id = nil
+    segment = {}
+end)
+mp.add_key_binding("Alt+b", "menu", open_menu)
+
+-- Keep named script bindings available without assigning any keys.
+local function set_segment()
+    mark_segment(segment.next_boundary or "start")
+end
+mp.add_key_binding(nil, "set_segment", set_segment)
+mp.add_key_binding(nil, "submit_segment", submit_segment)
 mp.add_key_binding(nil, "sponsorblock_set_segment", set_segment)
 mp.add_key_binding(nil, "sponsorblock_submit_segment", submit_segment)
 mp.add_key_binding(nil, "sponsorblock_upvote", function() return vote("1") end)
