@@ -164,6 +164,7 @@
 	},
 	"custom/weather": {
 		"format": "{}",
+		"tooltip": false,
 		"exec": "curl \"wttr.in/90007?format=%c%t\"",
 		//"exec": "curl \"wttr.in/19081?format=%c%t\"",
 		"interval": 6000,
