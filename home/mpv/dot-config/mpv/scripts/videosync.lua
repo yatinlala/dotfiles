@@ -1,1 +1,0 @@
-/home/yatin/software/slop/laptop/videosync.lua
