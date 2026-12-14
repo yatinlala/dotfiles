@@ -1,2 +1,4 @@
 gui:
   scrollOffMargin: 0
+update:
+  method: never
