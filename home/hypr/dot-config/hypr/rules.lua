@@ -60,6 +60,13 @@ hl.window_rule({
 })
 
 hl.window_rule({
+	match = { class = "org.yatin.ytts" },
+
+	opacity = 0.95,
+	workspace = 10,
+})
+
+hl.window_rule({
 	match = { class = "org.yatin.fzfpopup" },
 
 	float = true,
