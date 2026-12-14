@@ -76,7 +76,7 @@ function commandRows(command: string, width: number, theme: Theme): string[] {
 	return rows;
 }
 
-async function reviewHostChange(ctx: ExtensionContext, review: {
+async function reviewHostChange(pi: ExtensionAPI, ctx: ExtensionContext, review: {
 	title: string; warning: string; target: string; preview: string; rowLabel: string; description?: string;
 }, signal?: AbortSignal) {
 	const { title, warning, target, preview, rowLabel, description } = review;
@@ -103,7 +103,16 @@ async function reviewHostChange(ctx: ExtensionContext, review: {
 			invalidate() { cachedWidth = 0; reviewable = false; approve = false; },
 		};
 		const view = new ScrollView(content);
-		const cancel = () => done(false);
+		const id = crypto.randomUUID();
+		let active = true;
+		const finish = (allow: boolean) => {
+			if (!active) return;
+			active = false;
+			pi.events.emit('slop:review-end', id);
+			done(allow === true && !signal?.aborted);
+		};
+		pi.events.emit('slop:review', { id, text: [title, warning, intent, target, '', preview].filter(x => x !== undefined).join('\n'), decide: finish });
+		const cancel = () => finish(false);
 		signal?.addEventListener("abort", cancel, { once: true });
 		return {
 			render(outerWidth: number): string[] {
@@ -135,7 +144,7 @@ async function reviewHostChange(ctx: ExtensionContext, review: {
 			},
 			handleInput(data: string) {
 				if (keys.matches(data, "tui.select.cancel")) cancel();
-				else if (keys.matches(data, "tui.select.confirm")) done(reviewable && approve && !signal?.aborted);
+				else if (keys.matches(data, "tui.select.confirm")) finish(reviewable && approve);
 				else if (reviewable && (matchesKey(data, "h") || matchesKey(data, "left"))) {
 					approve = false;
 					tui.requestRender();
@@ -152,7 +161,7 @@ async function reviewHostChange(ctx: ExtensionContext, review: {
 				else if (matchesKey(data, "end")) view.scrollToEnd();
 			},
 			invalidate: content.invalidate,
-			dispose() { signal?.removeEventListener("abort", cancel); },
+			dispose() { active = false; pi.events.emit('slop:review-end', id); signal?.removeEventListener("abort", cancel); },
 		};
 	}, { overlay: true, overlayOptions: { width: 144, margin: 2 }, blocked: { kind: "permission", message: title } });
 }
@@ -179,7 +188,7 @@ export default function (pi: ExtensionAPI) {
 				throw new Error("Host command denied: no interactive UI is available for approval");
 			}
 
-			const approved = await reviewHostChange(ctx, {
+			const approved = await reviewHostChange(pi, ctx, {
 				title: "Allow command on host?",
 				warning: "Runs outside the sandbox with your host user permissions.",
 				target: `Working directory: ${escapeControls(hostCwd).replaceAll("\n", "\\u{a}")}`,
@@ -295,7 +304,7 @@ function registerHostEdit(pi: ExtensionAPI) {
 			if (updated === original) throw new Error("host_edit would not change the file");
 			const target = escapeControls(file.replaceAll("\\", "\\\\")).replaceAll("\n", "\\u{a}");
 			const patch = generateUnifiedPatch(target, original, updated);
-			const approved = await reviewHostChange(ctx, {
+			const approved = await reviewHostChange(pi, ctx, {
 				title: "Allow edit on host?",
 				warning: "Writes to the host Pi config outside the sandbox.",
 				target: `File: ${target}`,

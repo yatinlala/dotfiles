@@ -23,4 +23,4 @@ in environment variables may not exist in the VM. Pi’s installed package
 and docs are mounted read-only at `/opt/pi`.
 
 When sandboxing is disabled, standard tools use host paths. Use
-`/sandbox enable` to return to the VM.
+`/sandbox on` to return to the VM.

@@ -7,6 +7,8 @@
     "down",
     "ctrl+n"
   ],
+  "tui.altScreen.previousPrompt": ["ctrl+p", "ctrl+shift+up", "ctrl+up"],
+  "tui.altScreen.nextPrompt": ["ctrl+n", "ctrl+shift+down", "ctrl+down"],
   "app.model.cycleForward": "ctrl+shift+p",
   "app.model.cycleBackward": "ctrl+shift+p",
   "app.session.toggleNamedFilter": "ctrl+shift+n",

@@ -478,11 +478,11 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.registerCommand("sandbox", {
-		description: "Enable/disable VM tool routing, or show status: /sandbox [enable|disable|status]",
+		description: "Switch VM tool routing on or off, or show status: /sandbox [on|off|status]",
 		handler: async (args, ctx) => {
 			const action = args.trim().toLowerCase() || "status";
-			if (!["enable", "disable", "status"].includes(action)) {
-				ctx.ui.notify("Usage: /sandbox [enable|disable|status]", "warning");
+			if (!["on", "off", "status"].includes(action)) {
+				ctx.ui.notify("Usage: /sandbox [on|off|status]", "warning");
 				return;
 			}
 			if (action === "status") {
@@ -494,7 +494,7 @@ export default function (pi: ExtensionAPI) {
 				ctx.ui.notify("Wait for the agent to finish (or abort it) before changing sandbox mode.", "warning");
 				return;
 			}
-			if (action === "enable") {
+			if (action === "on") {
 				// Commit the mode only after the VM is ready.
 				const activeVm = await ensureVm(ctx);
 				sandboxEnabled = true;
@@ -619,7 +619,7 @@ export default function (pi: ExtensionAPI) {
 	pi.on("before_agent_start", async (event, ctx) => {
 		if (!sandboxEnabled) {
 			return {
-				systemPrompt: `${event.systemPrompt}\n\nSandbox mode: DISABLED by the user via /sandbox disable. Standard bash/read/write/edit/ls/find/grep tools execute directly on the host with host user permissions, without per-command approval. User ! commands also run on the host. Current working directory: ${localCwd}. Use host paths, not /workspace, /pi-config, or /opt/pi guest aliases. Host Pi configuration: ${configSource ?? "not resolved"}. Installed Pi package: ${piSource}. host_bash remains separately approval-gated; use ordinary bash in this mode. /sandbox enable restores VM routing.`,
+				systemPrompt: `${event.systemPrompt}\n\nSandbox mode: DISABLED by the user via /sandbox off. Standard bash/read/write/edit/ls/find/grep tools execute directly on the host with host user permissions, without per-command approval. User ! commands also run on the host. Current working directory: ${localCwd}. Use host paths, not /workspace, /pi-config, or /opt/pi guest aliases. Host Pi configuration: ${configSource ?? "not resolved"}. Installed Pi package: ${piSource}. host_bash remains separately approval-gated; use ordinary bash in this mode. /sandbox on restores VM routing.`,
 			};
 		}
 		await ensureVm(ctx);
