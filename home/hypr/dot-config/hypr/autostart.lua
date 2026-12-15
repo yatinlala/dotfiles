@@ -16,7 +16,6 @@ hl.on("hyprland.start", function()
 	hl.exec_cmd("obsidian-ntfy")
 
 	hl.exec_cmd("gammastep")
-	hl.exec_cmd("syncthing --no-browser")
 
 	hl.exec_cmd("wl-paste --watch cliphist store")
 	hl.exec_cmd("wl-clip-persist --clipboard regular")
