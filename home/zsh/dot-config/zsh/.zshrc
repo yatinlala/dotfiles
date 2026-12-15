@@ -55,6 +55,8 @@ esac
 zle -N zle-keymap-select
 preexec() { echo -ne '\e[5 q' ;} # Use beam shape cursor for each new prompt.
 
+bindkey -v
+
 # Use vim keys in tab complete menu:
 zstyle ':completion:*' menu select
 zmodload zsh/complist

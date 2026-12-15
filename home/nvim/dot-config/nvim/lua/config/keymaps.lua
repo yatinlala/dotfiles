@@ -15,15 +15,17 @@ vim.keymap.set("n", "<C-l>", "<C-w><C-l>", { desc = "Move focus to the right win
 vim.keymap.set("n", "<C-j>", "<C-w><C-j>", { desc = "Move focus to the lower window" })
 vim.keymap.set("n", "<C-k>", "<C-w><C-k>", { desc = "Move focus to the upper window" })
 
+vim.keymap.set("n", "-", "<Plug>(nvim-dir-up)", {})
+
 -- vim.keymap.set("n", "<M-h>", "<C-w><", { desc = "Resize" })
 -- vim.keymap.set("n", "<M-l>", "<C-w>>", { desc = "Resize" })
 -- vim.keymap.set("n", "<M-j>", "<C-w>-", { desc = "Resize" })
 -- vim.keymap.set("n", "<M-k>", "<C-w>+", { desc = "Resize" })
 
 -- Source things
-vim.keymap.set("n", "-X", "<cmd>source %<CR>", { desc = "Source file" })
-vim.keymap.set("n", "-x", "<cmd>.lua<CR>", { desc = "Source line" })
-vim.keymap.set("v", "-x", "<cmd>lua<CR>", { desc = "Source selection" })
+-- vim.keymap.set("n", "-X", "<cmd>source %<CR>", { desc = "Source file" })
+-- vim.keymap.set("n", "-x", "<cmd>.lua<CR>", { desc = "Source line" })
+-- vim.keymap.set("v", "-x", "<cmd>lua<CR>", { desc = "Source selection" })
 
 -- Set highlight on search, but clear on pressing <Esc> in normal mode
 vim.opt.hlsearch = true
@@ -56,7 +58,7 @@ end, { desc = "Toggle number" })
 -- Navigate buffers
 -- vim.keymap.set("n", "<leader>x", "<cmd>e #<CR>", { desc = "Alternate buffer" }) -- same as C-6 (^)
 vim.keymap.set("n", "<leader>x", "<cmd>bd<CR>", { desc = "kill buffer" })
-vim.keymap.set("n", "-w", "<cmd>b#<CR>", { desc = "Alternate buffer" })
+-- vim.keymap.set("n", "-w", "<cmd>b#<CR>", { desc = "Alternate buffer" })
 
 vim.keymap.set("n", "<leader>H", function()
     local width = 80
@@ -256,3 +258,38 @@ vim.keymap.set("n", "<leader>e", "<cmd>term lf %:h<CR>i", { desc = "Open Lf" })
 -- -- vim.keymap.set('x', 'J', "<cmd>move '>+1<CR>gv=gv", opts)
 -- -- vim.keymap.set('x', 'K', "<cmd>move '<-2<CR>gv=gv", opts)
 -- --
+
+-- "," repeats the last action that didn't change text (gt, ]c, zj, <C-w>w, ...).
+-- Adapted from justinmk's config. See :help CmdAtom
+-- if vim.fn.exists("##CmdAtom") == 1 then
+--     local last_atom ---@type vim.event.cmdatom.data?
+--
+--     vim.api.nvim_create_autocmd("CmdAtom", {
+--         desc = "Remember the most recent non-edit action",
+--         group = vim.api.nvim_create_augroup("my.cmdatom", {}),
+--         callback = function(ev)
+--             local atom = ev.data
+--             if
+--                 not atom.changed
+--                 and atom.keys ~= "" -- unreplayable Visual op
+--                 and not atom.lhs:match("^[,hjkl]$")
+--                 and not (atom.keys and atom.keys:match("^[,hjkl]$"))
+--                 and vim.trim(atom.keys or "") ~= ":"
+--                 -- typed :cmds: use @: instead
+--                 and (atom.type ~= "excmd" or vim.trim(atom.keys) ~= ":" .. vim.trim(vim.fn.histget(":", -1)))
+--                 and atom.type ~= "insert"
+--             then
+--                 last_atom = atom
+--             end
+--         end,
+--     })
+--
+--     vim.keymap.set("n", ",", function()
+--         -- CmdAtom is deferred, so schedule the replay
+--         vim.schedule(function()
+--             if last_atom then
+--                 vim.api.nvim_feedkeys(last_atom.keys or last_atom.lhs, last_atom.keys and "n" or "m", false)
+--             end
+--         end)
+--     end, { desc = "Repeat last non-edit action" })
+-- end

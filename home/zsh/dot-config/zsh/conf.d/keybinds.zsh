@@ -76,3 +76,6 @@
 autoload edit-command-line; zle -N edit-command-line
 # bindkey '^e' edit-command-line
 bindkey -M vicmd e edit-command-line
+
+# this makes ctrl-backspace delete words. unfortnately it is ambiguous with ctrl-h
+bindkey '^H' backward-kill-word
