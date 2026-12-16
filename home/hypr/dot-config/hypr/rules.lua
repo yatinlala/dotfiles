@@ -26,10 +26,11 @@
 -- Example window rules that are useful
 
 hl.window_rule({
-	match = { title = "MPV: YouTube (Comments|Description)$" },
+	match = { class = "yt-info" },
 	float = true,
 	size = "monitor_w*.9 monitor_h*.9",
 	center = true,
+	opacity = 0.95,
 })
 hl.window_rule({
 	match = { title = "REAPER Query" },
