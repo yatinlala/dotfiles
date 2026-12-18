@@ -11,7 +11,7 @@
       "power-profiles-daemon",
       "idle_inhibitor",
       "custom/todo",
-      "custom/weather",
+      // "custom/weather",
       "custom/charge_threshold",
       // "mpd",
       "custom/scratchpad_tracking",
@@ -32,7 +32,7 @@
     ],
     "modules-right": [
       "custom/todo",
-      "custom/weather",
+      // "custom/weather",
       "power-profiles-daemon",
       "privacy",
       "idle_inhibitor",

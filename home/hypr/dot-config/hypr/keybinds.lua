@@ -84,7 +84,7 @@ end)
 bindgeneric({ mod, "f" }, hl.dsp.window.float({ action = "toggle" }))
 bindgeneric({ mod, "SHIFT", "f" }, hl.dsp.window.fullscreen({ action = "toggle" }))
 
--- hl.bind(mod .. " + J", hl.dsp.layout("togglesplit")) -- dwindle only
+bindgeneric({ mod, mod2, "s" }, hl.dsp.layout("togglesplit"))
 bindgeneric({ mod, "g" }, hl.dsp.group.toggle())
 
 local function is_only_visible_window(w)
@@ -312,7 +312,7 @@ bindexec({ mod, "SHIFT", "slash" }, "sm save --all --prompt")
 
 bindexec({ mod, "m" }, "gtk-launch mpv")
 bindexec({ mod, "n" }, "gtk-launch brave-nlkdodakkfmmlodmicoknbiaipomggoe-Default")
-bindexec({ mod, "p" }, "kitty --app-id org.yatin.ytts -e ytts")
+bindexec({ mod, "p" }, "ytts")
 bindexec({ mod, "e" }, "flatpak run com.bilingify.readest")
 
 -- ##### GAMES #####
@@ -436,6 +436,7 @@ hl.bind(mod .. " + a", hl.dsp.dpms("toggle"))
 -- hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("brightnessctl -e4 -n2 set 5%-"), { locked = true, repeating = true })
 --
 -- bind = $mod,backslash,exec,toggler inhibit-lid
+hl.bind(mod .. "+ backslash", hl.dsp.exec_cmd("toggler inhibit-lid"), {})
 
 hl.bind(mod .. "+ minus", hl.dsp.exec_cmd("playerctl --player=com.jeffser.Nocturne,ratune,spotify,mpd,mpv volume .05-"), { locked = true, repeating = true })
 hl.bind(mod .. "+ equal", hl.dsp.exec_cmd("playerctl --player=com.jeffser.Nocturne,ratune,spotify,mpd,mpv volume .05+"), { locked = true, repeating = true })

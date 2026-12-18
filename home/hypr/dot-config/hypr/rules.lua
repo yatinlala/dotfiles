@@ -23,8 +23,10 @@
 -- See https://wiki.hypr.land/Configuring/Basics/Window-Rules/
 -- and https://wiki.hypr.land/Configuring/Basics/Workspace-Rules/
 
--- Example window rules that are useful
-
+hl.window_rule({
+	match = { class = "kitty" },
+	opacity = 0.98,
+})
 hl.window_rule({
 	match = { class = "yt-info" },
 	float = true,
