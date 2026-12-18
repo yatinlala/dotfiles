@@ -25,14 +25,18 @@
 
 hl.window_rule({
 	match = { class = "kitty" },
-	opacity = 0.98,
+	opacity = 0.99,
 })
 hl.window_rule({
 	match = { class = "yt-info" },
 	float = true,
 	size = "monitor_w*.9 monitor_h*.9",
 	center = true,
-	opacity = 0.95,
+	opacity = 0.98,
+})
+hl.window_rule({
+	match = { class = "brave-nlkdodakkfmmlodmicoknbiaipomggoe-Default" },
+	opacity = 0.99,
 })
 hl.window_rule({
 	match = { title = "REAPER Query" },
@@ -55,17 +59,11 @@ hl.window_rule({
 	center = true,
 	opacity = 0.95,
 })
-hl.window_rule({
-	match = { class = "gtk-pipe-viewer" },
-
-	opacity = 0.95,
-	workspace = 10,
-})
 
 hl.window_rule({
 	match = { class = "org.yatin.ytts" },
 
-	opacity = 0.95,
+	opacity = 0.98,
 	workspace = 10,
 })
 
