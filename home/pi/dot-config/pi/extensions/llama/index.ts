@@ -43,7 +43,7 @@ export default async function managedLlama(pi: ExtensionAPI, streaming?: Pick<Pr
       });
       if (disposed) { acquired.close(); throw new Error('This Pi session is closing'); }
       lease = acquired;
-      ctx.ui.setStatus('llama-managed', acquired.owned ? 'llama: shared, Pi-managed' : 'llama: external');
+      ctx.ui.setStatus('llama-managed', ctx.ui.theme.fg('dim', acquired.owned ? 'llama: shared, Pi-managed' : 'llama: external'));
     })();
     try { await attaching; } finally { attaching = undefined; }
   };

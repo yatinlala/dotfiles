@@ -12,6 +12,8 @@
       "ca-certificates",
       "curl",
       "e2fsprogs",
+      "e2fsprogs-extra",
+      "nix",
       "nodejs",
       "npm",
       "uv",
@@ -30,6 +32,10 @@
     "label": "gondolin-root"
   },
   "postBuild": {
-    "copy": [{"src": "./gitconfig", "dest": "/etc/gitconfig"}]
+    "copy": [
+      {"src": "./gitconfig", "dest": "/etc/gitconfig"},
+      {"src": "./nix.conf", "dest": "/etc/nix/nix.conf"},
+      {"src": "./node_modules/.guest-search", "dest": "/usr/lib/python3.12/site-packages"}
+    ]
   }
 }

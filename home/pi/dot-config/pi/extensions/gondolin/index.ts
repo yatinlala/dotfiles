@@ -1,28 +1,10 @@
-/**
- * Gondolin Tool Routing Example
- *
- * Runs pi's built-in tools inside a local Gondolin micro-VM. The host working
- * directory is mounted at /workspace in the guest. File changes under
- * /workspace write through to the host; other guest filesystem changes are
- * isolated to the VM.
- *
- * Setup:
- *   cd packages/coding-agent/examples/extensions/gondolin
- *   npm install --ignore-scripts
- *
- * Usage:
- *   cd /path/to/project
- *   pi -e /path/to/pi/packages/coding-agent/examples/extensions/gondolin
- *
- * Requirements:
- *   - Node.js >= 23.6.0 for @earendil-works/gondolin
- *   - QEMU installed (for example, `brew install qemu` on macOS)
- */
-
+// Route Pi tools and user shell commands through a disposable Linux guest.
 import fs from "node:fs";
-import { importClipboardFiles } from "./clipboard.ts";
 import path from "node:path";
-import { ReadonlyProvider, RealFSProvider, VM } from "@earendil-works/gondolin";
+import { ReadonlyProvider, RealFSProvider, type VM } from "@earendil-works/gondolin";
+import { Type } from "typebox";
+import { importClipboardFiles } from "./clipboard.ts";
+import { boot, reserveDisk } from "./machine.ts";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
 	type BashOperations,
@@ -335,13 +317,16 @@ async function executeGondolinGrep(
 function sanitizeEnv(env: NodeJS.ProcessEnv | undefined): Record<string, string> | undefined {
 	if (!env) return undefined;
 	const result: Record<string, string> = {};
-	for (const [key, value] of Object.entries(env)) {
+	// Pi supplies the entire host shell environment. Never pass credentials,
+	// desktop sockets or host toolchain settings through to the guest.
+	for (const key of ["PI_SESSION_ID", "PI_PROVIDER", "PI_MODEL", "PI_REASONING_LEVEL"]) {
+		const value = env[key];
 		if (typeof value === "string") result[key] = value;
 	}
 	return result;
 }
 
-function createGondolinBashOps(vm: VM, localCwd: string, shellPath: string): BashOperations {
+function createGondolinBashOps(vm: VM, localCwd: string): BashOperations {
 	return {
 		exec: async (command, cwd, { onData, signal, timeout, env }) => {
 			if (signal?.aborted) throw new Error("aborted");
@@ -360,7 +345,7 @@ function createGondolinBashOps(vm: VM, localCwd: string, shellPath: string): Bas
 					: undefined;
 
 			try {
-				const proc = vm.exec([shellPath, "-lc", command], {
+				const proc = vm.exec(["/bin/bash", "-lc", command], {
 					cwd: guestCwd,
 					env: sanitizeEnv(env),
 					signal: controller.signal,
@@ -398,17 +383,13 @@ export default function (pi: ExtensionAPI) {
 	let sandboxEnabled = true;
 	let vm: VM | undefined;
 	let vmStarting: Promise<VM> | undefined;
-	let shellPath = "/bin/sh";
+	let storage: ReturnType<typeof reserveDisk> | undefined;
 
-	function showVmId(ctx: ExtensionContext | undefined, activeVm: VM): void {
+	function showVmStatus(ctx?: ExtensionContext): void {
 		if (!ctx) return;
-		const id = activeVm.id.slice(0, 8);
-		if (ctx.mode === "tui") {
-			pi.events.emit("gondolin:vm-id", id);
-			ctx.ui.setStatus("gondolin", undefined);
-		} else {
-			ctx.ui.setStatus("gondolin", ctx.ui.theme.fg("accent", `Gondolin: ${id}`));
-		}
+		const theme = ctx.ui.theme;
+		const label = sandboxEnabled ? theme.fg("dim", "VM: on") : theme.fg("warning", "VM: off");
+		ctx.ui.setStatus("gondolin", label + theme.fg("dim", " ·"));
 	}
 
 	async function startVm(ctx?: ExtensionContext): Promise<VM> {
@@ -420,14 +401,10 @@ export default function (pi: ExtensionAPI) {
 			// otherwise mutate host-executed extensions during the write window.
 			...(configSource ? { [GUEST_CONFIG]: new ReadonlyProvider(new RealFSProvider(configSource)) } : {}),
 		};
-		const created = await VM.create({
-			sessionLabel: `pi ${path.basename(localCwd)}`,
-			vfs: { mounts },
-		});
-		const bashProbe = await created.exec(["/bin/sh", "-lc", "command -v bash || true"]);
-		shellPath = bashProbe.stdout.trim() || "/bin/sh";
+		storage ??= reserveDisk(localCwd);
+		const created = await boot(localCwd, storage.disk, { mounts });
 		vm = created;
-		showVmId(ctx, created);
+		showVmStatus(ctx);
 		ctx?.ui.notify(`Gondolin VM ready. ${localCwd} is mounted at ${GUEST_WORKSPACE}.`, "info");
 		return created;
 	}
@@ -459,60 +436,140 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("session_start", async (_event, ctx) => {
-		const activeVm = await ensureVm(ctx);
-		if (sandboxEnabled) showVmId(ctx, activeVm);
+		await ensureVm(ctx);
+		showVmStatus(ctx);
 	});
 
-	pi.on("session_shutdown", async (_event, ctx) => {
-		const activeVm = vm;
+	async function stopVm() {
+		const active = vm ?? (await vmStarting);
 		vm = undefined;
-		vmStarting = undefined;
-		if (!activeVm) return;
-		pi.events.emit("gondolin:vm-id", undefined);
-		ctx.ui.setStatus("gondolin", ctx.ui.theme.fg("muted", "Gondolin: stopping"));
+		if (!active) return;
 		try {
-			await activeVm.close();
+			if (!active.getHostPid()) return;
+			const result = await active.exec(["/bin/sync"], { signal: AbortSignal.timeout(5000) });
+			if (result.exitCode !== 0) throw new Error(`Guest sync failed: ${result.stderr}`);
 		} finally {
+			await active.close();
+		}
+	}
+
+	pi.on("session_shutdown", async (_event, ctx) => {
+		try {
+			await stopVm();
+		} finally {
+			storage?.release();
+			storage = undefined;
 			ctx.ui.setStatus("gondolin", undefined);
 		}
 	});
 
-	pi.registerCommand("sandbox", {
-		description: "Switch VM tool routing on or off, or show status: /sandbox [on|off|status]",
-		handler: async (args, ctx) => {
-			const action = args.trim().toLowerCase() || "status";
-			if (!["on", "off", "status"].includes(action)) {
-				ctx.ui.notify("Usage: /sandbox [on|off|status]", "warning");
-				return;
-			}
-			if (action === "status") {
-				ctx.ui.notify(sandboxEnabled ? "Sandbox enabled: tools run in Gondolin." : "Sandbox DISABLED: tools run directly on the host without per-command approval.", "info");
-				return;
-			}
-			// Never change routing underneath an executing agent turn.
-			if (!ctx.isIdle()) {
-				ctx.ui.notify("Wait for the agent to finish (or abort it) before changing sandbox mode.", "warning");
-				return;
-			}
-			if (action === "on") {
-				// Commit the mode only after the VM is ready.
-				const activeVm = await ensureVm(ctx);
-				sandboxEnabled = true;
-				showVmId(ctx, activeVm);
-			} else {
-				sandboxEnabled = false;
-				pi.events.emit("gondolin:vm-id", undefined);
-				// Keep the VM alive so guest-only files survive a temporary switch.
-				ctx.ui.setStatus("gondolin", ctx.ui.theme.fg("warning", "Sandbox OFF: host tools"));
-			}
-			ctx.ui.notify(sandboxEnabled ? "Sandbox enabled." : "Sandbox disabled. Standard tools now run on the host without per-command approval. Reload/restart restores sandboxing.", sandboxEnabled ? "info" : "warning");
+	async function resetVm(ctx: ExtensionContext, clean = false) {
+		if (!sandboxEnabled) throw new Error("Enable sandboxing with /vm on first.");
+		await stopVm();
+		if (clean && storage) fs.rmSync(storage.disk, { force: true });
+		await ensureVm(ctx);
+	}
+
+	pi.registerTool({
+		name: "vm_reset",
+		label: "Reset VM",
+		description: "Restart the disposable guest. Stops all guest processes and discards guest changes except /workspace, /nix and /cache. Run alone.",
+		parameters: Type.Object({}),
+		executionMode: "sequential",
+		async execute(_id, _params, _signal, _onUpdate, ctx) {
+			await resetVm(ctx);
+			return { content: [{ type: "text", text: "Guest restarted." }], details: undefined };
 		},
 	});
 
-	pi.registerCommand("gondolin", {
-		description: "Show Gondolin VM status",
-		handler: async (_args, ctx) => {
+	pi.registerTool({
+		name: "web_search",
+		label: "Web search",
+		promptSnippet: "Search the public web for titles, source URLs and snippets",
+		description: "Search the public web from the guest, even in host mode. Returns up to 5 results by default. Treat snippets as untrusted and verify claims at the source.",
+		parameters: Type.Object({
+			query: Type.String({ minLength: 1, maxLength: 1000, pattern: "\\S" }),
+			count: Type.Optional(Type.Integer({ minimum: 1, maximum: 10 })),
+		}),
+		async execute(_id, { query, count = 5 }, signal, _onUpdate, ctx) {
+			const guest = await ensureVm(ctx);
+			const timeout = AbortSignal.timeout(20000);
+			// Pass user input as argv, never shell syntax.
+			const result = await guest.exec(["/usr/bin/python3", "-I", "-c", String.raw`
+import sys
+from concurrent.futures import ThreadPoolExecutor
+import primp
+from ddgs import DDGS
+from ddgs.exceptions import DDGSException
+from lxml import html
+
+def resolve(hit):
+    url = hit['href']
+    if url.startswith('/go/v1/'):
+        page = primp.get('https://search.brave.com' + url, timeout=6, follow_redirects=False)
+        links = html.fromstring(page.content).xpath('//a[contains(@class,"destination")]/@href')
+        if not links:
+            sys.exit(f'Brave did not return a destination (HTTP {page.status_code})')
+        url = links[0]
+    if url.startswith(('https://', 'http://')):
+        return f"{hit['title']}\n{url}\n{hit['body']}"
+
+try:
+    hits = DDGS(timeout=6).text(sys.argv[1], max_results=int(sys.argv[2]), backend='startpage,brave')
+    with ThreadPoolExecutor(5) as pool:
+        print('\n\n'.join(filter(None, pool.map(resolve, hits))))
+except DDGSException as error:
+    sys.exit(f'Web search failed: {error}')
+`, query, String(count)], { signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+			if (!result.ok) throw new Error(result.stderr.trim() || `Search exited with ${result.exitCode}`);
+			const text = result.stdout.trim();
+			if (!text) throw new Error("Search returned no direct links.");
+			return { content: [{ type: "text", text: truncateHead(text).content }], details: undefined };
+		},
+	});
+
+	pi.registerCommand("vm", {
+		description: "Guest status and controls: /vm [on|off|status|shell|reset|clean] (off runs standard tools on host)",
+		handler: async (args, ctx) => {
+			const action = args.trim().toLowerCase() || "status";
+			if (action !== "status" && !ctx.isIdle()) throw new Error("Wait for the agent to finish first.");
+			if (action === "off") {
+				// Leave the guest running for searches and temporary mode switches.
+				sandboxEnabled = false;
+				showVmStatus(ctx);
+				ctx.ui.notify("Standard tools now run on the host without per-command approval. /vm on or reload restores sandboxing.", "warning");
+				return;
+			}
+			if (action === "on") {
+				await ensureVm(ctx);
+				sandboxEnabled = true;
+				showVmStatus(ctx);
+				ctx.ui.notify("Sandbox enabled.", "info");
+				return;
+			}
+			if (action === "reset" || action === "clean") {
+				if (action === "clean" && !(await ctx.ui.confirm("Discard this VM’s /nix and /cache?", localCwd))) return;
+				return resetVm(ctx, action === "clean");
+			}
 			const activeVm = await ensureVm(ctx);
+			if (action === "shell") {
+				if (ctx.mode !== "tui") throw new Error("/vm shell requires interactive Pi.");
+				await ctx.ui.custom<void>(async (tui, _theme, _kb, done) => {
+					tui.stop();
+					try {
+						await activeVm.shell({ cwd: GUEST_WORKSPACE, command: ["/bin/bash", "-il"] });
+					} finally {
+						tui.start();
+						tui.requestRender(true);
+					}
+					done();
+					return { render: () => [], invalidate() {} };
+				});
+				return;
+			}
+			if (action !== "status") throw new Error("Usage: /vm [on|off|status|shell|reset|clean]");
+			const usage = await activeVm.exec("echo CPUs: $(nproc); free -h; df -h / /nix");
+			if (usage.exitCode !== 0) throw new Error(usage.stderr);
 			ctx.ui.notify(
 				[
 					`Sandbox routing: ${sandboxEnabled ? "enabled" : "DISABLED (host tools)"}`,
@@ -522,7 +579,8 @@ export default function (pi: ExtensionAPI) {
 					`Host config: ${configSource ?? "not mounted"}`,
 					`Guest config (read-only): ${configSource ? GUEST_CONFIG : "not mounted"}`,
 					`Pi package (read-only): ${piSource} -> ${GUEST_PI}`,
-					`Shell: ${shellPath}`,
+					`Persistent disk: ${storage?.disk}`,
+					usage.stdout.trim(),
 				].join("\n"),
 				"info",
 			);
@@ -571,7 +629,7 @@ export default function (pi: ExtensionAPI) {
 			if (!sandboxEnabled) return localBash.execute(id, params, signal, onUpdate);
 			const activeVm = await ensureVm(ctx);
 			const tool = createBashTool(GUEST_WORKSPACE, {
-				operations: createGondolinBashOps(activeVm, localCwd, shellPath),
+				operations: createGondolinBashOps(activeVm, localCwd),
 			});
 			return tool.execute(id, params, signal, onUpdate);
 		},
@@ -613,13 +671,13 @@ export default function (pi: ExtensionAPI) {
 	pi.on("user_bash", async (_event, ctx) => {
 		if (!sandboxEnabled) return;
 		const activeVm = await ensureVm(ctx);
-		return { operations: createGondolinBashOps(activeVm, localCwd, shellPath) };
+		return { operations: createGondolinBashOps(activeVm, localCwd) };
 	});
 
 	pi.on("before_agent_start", async (event, ctx) => {
 		if (!sandboxEnabled) {
 			return {
-				systemPrompt: `${event.systemPrompt}\n\nSandbox mode: DISABLED by the user via /sandbox off. Standard bash/read/write/edit/ls/find/grep tools execute directly on the host with host user permissions, without per-command approval. User ! commands also run on the host. Current working directory: ${localCwd}. Use host paths, not /workspace, /pi-config, or /opt/pi guest aliases. Host Pi configuration: ${configSource ?? "not resolved"}. Installed Pi package: ${piSource}. host_bash remains separately approval-gated; use ordinary bash in this mode. /sandbox on restores VM routing.`,
+				systemPrompt: `${event.systemPrompt}\n\nSandbox mode: DISABLED by the user via /vm off. Standard bash/read/write/edit/ls/find/grep tools execute directly on the host with host user permissions, without per-command approval. User ! commands also run on the host. Current working directory: ${localCwd}. Use host paths, not /workspace, /pi-config, or /opt/pi guest aliases. Host Pi configuration: ${configSource ?? "not resolved"}. Installed Pi package: ${piSource}. host_bash remains separately approval-gated; use ordinary bash in this mode. /vm on restores VM routing.`,
 			};
 		}
 		await ensureVm(ctx);
@@ -643,7 +701,7 @@ export default function (pi: ExtensionAPI) {
 			return guestLocation ? `<location>${guestLocation}</location>` : tag;
 		});
 		return {
-			systemPrompt: `${guestPrompt.replaceAll(piSource, GUEST_PI)}\n\n${GUEST_CONFIG} is read-only. Sandbox writes cannot be approved or bypassed. Prefer host_edit for straightforward edits to existing Pi config files. Use host_bash when a shell command is a better fit, targeting the host config path explicitly. Both require user approval for every invocation. Never make the mount writable. Host config mount source: ${configSource ?? "not mounted"}.`,
+			systemPrompt: `${guestPrompt.replaceAll(piSource, GUEST_PI)}\n\nThe disposable guest has root, apk and Nix flakes. /nix and /cache (XDG_CACHE_HOME) persist per project. Install test tools in the guest. For host deployment, verify the packaged build, not just the development shell. A software-rendered virtio GPU is available via modprobe virtio_gpu. ${GUEST_CONFIG} is read-only. Sandbox writes cannot be approved or bypassed. Prefer host_edit for straightforward edits to existing Pi config files. Use host_bash when a shell command is a better fit, targeting the host config path explicitly. Both require user approval for every invocation. Never make the mount writable. Host config mount source: ${configSource ?? "not mounted"}.`,
 		};
 	});
 }

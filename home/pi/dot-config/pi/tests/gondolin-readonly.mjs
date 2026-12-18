@@ -26,7 +26,7 @@ try {
   const source = await fs.readFile(new URL('../extensions/gondolin/index.ts', import.meta.url), 'utf8');
   assert.ok(source.includes('[GUEST_CONFIG]: new ReadonlyProvider(new RealFSProvider(configSource))'));
   const hostTool = await fs.readFile(new URL('../extensions/host-bash.ts', import.meta.url), 'utf8');
-  const approval = hostTool.indexOf('await reviewHostChange(ctx, {');
+  const approval = hostTool.indexOf('await reviewHostChange(pi, ctx, {');
   assert.ok(approval >= 0 && approval < hostTool.indexOf('return hostBash.execute('));
   assert.ok(hostTool.includes('if (!ctx.hasUI)'));
   assert.ok(hostTool.includes('if (!approved || signal?.aborted) throw'));

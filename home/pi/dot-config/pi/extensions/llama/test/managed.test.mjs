@@ -125,6 +125,7 @@ test('extension command discovers and selects; generic selection loads and enabl
     hasUI: true, mode: 'tui', model: undefined,
     waitForIdle: async () => {},
     ui: {
+      theme: { fg: (_color, text) => text },
       setStatus() {},
       notify(message, severity) { if (severity === 'error') errors.push(message); },
       custom: factory => new Promise(resolve => {
