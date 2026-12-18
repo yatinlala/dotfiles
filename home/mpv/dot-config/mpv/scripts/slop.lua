@@ -1,1 +1,1 @@
-/home/yatin/software/slop/laptop/slop.lua
+/home/yatin/software/slop/laptop/sync/mpv.lua
