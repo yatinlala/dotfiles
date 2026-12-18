@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
 import fcntl
+import html
 from html.parser import HTMLParser
 import os
 import pwd
@@ -157,21 +158,23 @@ def lock():
 
 
 PREVIEW_THEME = '''
-window { width: 88%; height: 58%; }
+window { width: 92%; height: 64%; }
 mainbox { children: [inputbar, box-results]; }
 box-results {
     background-color: transparent;
     orientation: horizontal;
+    spacing: 12px;
     children: [listview, box-preview];
 }
 box-preview {
     background-color: transparent;
-    width: 42%;
+    width: 30%;
     expand: false;
     padding: 8px;
     children: [icon-current-entry];
 }
-element { children: [element-text]; }
+listview { padding: 4px 0px; spacing: 2px; }
+element { padding: 4px 8px; children: [element-text]; }
 icon-current-entry { background-color: transparent; size: 1024px; expand: true; }
 '''
 
@@ -195,28 +198,25 @@ def screenshot(key, output, size):
             os.replace(thumbnail, output)
 
 
-def menu(prompt, choices=(), current=None, index=False, previews=False, delete_key=False):
+def menu(prompt, choices=(), current=None, index=False, previews=False):
     args = ['rofi', '-i', '-dmenu', '-p', prompt]
     if current is not None:
         args += ['-filter', current]
     if index:
         args += ['-format', 'i', '-no-custom']
-    if delete_key:
-        args += ['-kb-custom-1', 'Control+Shift+d']
     if previews:
         command = shlex.join([str(Path(__file__).resolve()), '_screenshot',
                               '{input}', '{output}', '{size}'])
         args += ['-show-icons', '-preview-cmd', command, '-theme-str', PREVIEW_THEME]
     result = subprocess.run(args, input='\n'.join(choices) + '\n', text=True, capture_output=True)
-    if result.returncode == 10 and delete_key:
-        return ('delete', result.stdout.rstrip('\n'))
     if result.returncode != 0:
         raise Cancelled()
-    return ('select', result.stdout.rstrip('\n')) if delete_key else result.stdout.rstrip('\n')
+    return result.stdout.rstrip('\n')
 
 
-def notify(message):
-    print(message)
+def notify(message, stdout=True):
+    if stdout:
+        print(message)
     try:
         subprocess.run(['notify-send', 'Tabber', message], check=False)
     except FileNotFoundError:
@@ -283,56 +283,162 @@ def store():
     notify(f'Tab stored: {title}')
 
 
+def badge(tags):
+    """Return a prominent [T]/[A] prefix for todo or archive entries."""
+    lowered = {tag.lower() for tag in tags}
+    if 'todo' in lowered and 'archive' in lowered:
+        return '[T/A]'
+    if 'todo' in lowered:
+        return '[T]'
+    if 'archive' in lowered:
+        return '[A]'
+    return '[?]'
+
+
+def fit(text, width):
+    """Pad or truncate text to a fixed column width."""
+    if len(text) <= width:
+        return text.ljust(width)
+    return text[:width - 1] + '…'
+
+
+def matching(entries, filter_by='both'):
+    return [e for e in reversed(entries) if not e.deleted and
+            (filter_by == 'both' or filter_by in [t.lower() for t in e.tags])]
+
+
+def badge_markup(tags):
+    """Return a color-coded Pango badge for todo or archive entries."""
+    label = badge(tags)
+    lowered = {tag.lower() for tag in tags}
+    if 'todo' in lowered and 'archive' in lowered:
+        color = '#fabd2f'
+    elif 'todo' in lowered:
+        color = '#b8bb26'
+    elif 'archive' in lowered:
+        color = '#83a598'
+    else:
+        color = '#928374'
+    return f'<span weight="bold" foreground="{color}">{html.escape(label, quote=False)}</span>'
+
+
+def format_row(entry):
+    """Build a rofi-script row with full search text and styled display columns."""
+    tags_text = ', '.join(entry.tags)
+    short_url = re.sub(r'^https?://(?:www\.)?', '', entry.url)
+    title_col = html.escape(fit(entry.title, 42), quote=False)
+    tags_col = html.escape(fit(tags_text, 36), quote=False)
+    url_col = html.escape(short_url, quote=False)
+    display = (
+        f'{badge_markup(entry.tags)}  '
+        f'{title_col}  '
+        f'<span foreground="#d3869b">{tags_col}</span>  '
+        f'<span alpha="60%">{url_col}</span>'
+    )
+    search = f'{badge(entry.tags)} {entry.title} | {tags_text} | {entry.url} | {entry.added}'
+    for bad in ('\0', '\n', '\r', '\x1f'):
+        display = display.replace(bad, ' ')
+        search = search.replace(bad, ' ')
+    # Keep URL punctuation out of Rofi's command-template expansion.
+    key = base64.urlsafe_b64encode(entry.url.encode()).decode()
+    return f'{search}\0display\x1f{display}\x1ficon\x1fthumbnail://{key}\x1finfo\x1f{entry.url}'
+
+
+def rofi_script():
+    """Handle interactive rofi script mode callbacks, including Alt+q deletion."""
+    retv = os.environ.get('ROFI_RETV', '0')
+    selected_url = os.environ.get('ROFI_INFO', '')
+    filter_by = os.environ.get('TABBER_ROFI_FILTER', 'both')
+    prompt = os.environ.get('TABBER_ROFI_PROMPT', 'Select tab:')
+    result_path = Path(os.environ['TABBER_ROFI_RESULT'])
+
+    if retv in ('1', '11'):
+        action = 'edit' if retv == '11' else 'select'
+        result_path.write_text(f'{action}\n{selected_url}')
+        return 0
+
+    message = ''
+    keep_state = False
+    if retv == '10' and selected_url:
+        keep_state = True
+        try:
+            with lock():
+                original = read()
+                entries = parse(original)
+                target = next((e for e in entries if not e.deleted and e.url == selected_url), None)
+                if target is None:
+                    raise ValueError('Entry not found or already deleted.')
+                target.deleted = True
+                save(original, original[:target.start] + render(target) + original[target.end:])
+            notify('Tab marked as deleted', stdout=False)
+        except (ValueError, OSError) as error:
+            message = f'Error: {error}'
+    elif retv in ('2', '3'):
+        keep_state = True
+
+    active = matching(parse(read()), filter_by)
+    if not active:
+        return 0
+
+    options = [
+        f'\0prompt\x1f{prompt}',
+        '\0no-custom\x1ftrue',
+        '\0use-hot-keys\x1ftrue',
+        '\0markup-rows\x1ftrue',
+    ]
+    if keep_state:
+        options.extend(['\0keep-selection\x1ftrue', '\0keep-filter\x1ftrue'])
+    if message:
+        options.append(f'\0message\x1f{message}')
+    rows = [format_row(entry) for entry in active]
+    sys.stdout.write('\n'.join(options + rows) + '\n')
+    return 0
+
+
 def select(entries, prompt, filter_by='both'):
-    entries = [e for e in reversed(entries) if not e.deleted and
-               (filter_by == 'both' or filter_by in [t.lower() for t in e.tags])]
-    if not entries:
+    if not matching(entries, filter_by):
         raise ValueError('No matching active tabs found.')
-    choices = []
-    for entry in entries:
-        label = f'{entry.title} | {entry.url} | {entry.added} | {",".join(entry.tags)}'
-        # Keep URL punctuation out of Rofi's command-template expansion.
-        key = base64.urlsafe_b64encode(entry.url.encode()).decode()
-        choices.append(f'{label}\0icon\x1fthumbnail://{key}')
-    action, selection = menu(prompt, choices, index=True, previews=True, delete_key=True)
-    if not selection:
+    script = str(Path(__file__).resolve())
+    handle = tempfile.NamedTemporaryFile(prefix='tabber-pick-', delete=False)
+    result_path = Path(handle.name)
+    handle.close()
+    try:
+        env = os.environ.copy()
+        env.update({
+            'TABBER_ROFI_SCRIPT': '1',
+            'TABBER_ROFI_FILTER': filter_by,
+            'TABBER_ROFI_PROMPT': prompt,
+            'TABBER_ROFI_RESULT': str(result_path),
+        })
+        args = [
+            'rofi', '-i', '-show', 'tabber', '-modes', f'tabber:{script}',
+            '-kb-custom-1', 'Alt+q', '-kb-custom-2', 'Alt+e',
+            '-show-icons', '-preview-cmd',
+            shlex.join([script, '_screenshot', '{input}', '{output}', '{size}']),
+            '-theme-str', PREVIEW_THEME,
+        ]
+        result = subprocess.run(args, env=env)
+        if result.returncode not in (0, 1):
+            raise subprocess.CalledProcessError(result.returncode, args)
+        lines = result_path.read_text().splitlines()
+    finally:
+        result_path.unlink(missing_ok=True)
+    if len(lines) < 2 or not lines[1]:
         raise Cancelled()
-    index = int(selection)
-    if not 0 <= index < len(entries):
-        raise ValueError('Invalid selection.')
-    return entries[index], action
+    action, selected_url = lines[0], lines[1]
+    chosen = next((e for e in matching(parse(read()), filter_by) if e.url == selected_url), None)
+    if chosen is None:
+        raise ValueError('The selected tab is no longer active.')
+    return action, chosen
 
 
-def soft_delete(entry):
-    original = read()
-    current = next((item for item in parse(original) if item.url == entry.url and not item.deleted), None)
-    if current is None:
-        raise ValueError('Bookmark is no longer active.')
-    current.deleted = True
-    with lock():
-        save(original, original[:current.start] + render(current) + original[current.end:])
-    notify(f'Tab marked as deleted: {current.title}')
-
-
-def find(filter_by):
-    filter_by = filter_by or menu('Show which tabs:', ['both', 'todo', 'archive'])
-    if filter_by not in ('both', 'todo', 'archive'):
-        raise ValueError('Choose both, todo or archive.')
-    entry, action = select(parse(read()), 'Select tab:', filter_by)
-    if action == 'delete':
-        soft_delete(entry)
-        return
-    subprocess.run(['wl-copy'], input=entry.url, text=True, check=True)
-    print(f'URL copied to clipboard: {entry.url}')
-
-
-def change(command):
+def apply_change(url, command):
+    """Delete or interactively edit the active bookmark matching url."""
     original = read()
     entries = parse(original)
-    entry, action = select(entries, f'Select tab to {command}:')
-    if action == 'delete':
-        soft_delete(entry)
-        return
+    entry = next((e for e in entries if not e.deleted and e.url == url), None)
+    if entry is None:
+        raise ValueError('The selected tab is no longer active.')
     if command == 'delete':
         entry.deleted = True
     else:
@@ -346,6 +452,23 @@ def change(command):
     with lock():
         save(original, original[:entry.start] + render(entry) + original[entry.end:])
     notify('Tab marked as deleted' if command == 'delete' else f'Tab updated: {entry.title}')
+
+
+def find(filter_by):
+    filter_by = filter_by or menu('Show which tabs:', ['both', 'todo', 'archive'])
+    if filter_by not in ('both', 'todo', 'archive'):
+        raise ValueError('Choose both, todo or archive.')
+    action, entry = select(parse(read()), 'Select tab (Alt+q: delete, Alt+e: edit):', filter_by)
+    if action == 'edit':
+        apply_change(entry.url, 'edit')
+        return
+    subprocess.run(['wl-copy'], input=entry.url, text=True, check=True)
+    print(f'URL copied to clipboard: {entry.url}')
+
+
+def change(command):
+    action, entry = select(parse(read()), f'Select tab to {command} (Alt+q: delete, Alt+e: edit):')
+    apply_change(entry.url, 'edit' if action == 'edit' else command)
 
 
 def prune():
@@ -369,6 +492,8 @@ def main():
             print(f'Tabber preview: {error}', file=sys.stderr)
             return 1
         return 0
+    if os.environ.get('TABBER_ROFI_SCRIPT') == '1':
+        return rofi_script()
     parser = argparse.ArgumentParser(description=f'Interactive bookmarks in {FILE}. Bookmarks are matched by URL. Deleted entries are visibly labeled until pruned.')
     parser.add_argument('command', choices=['store', 'find', 'edit', 'delete', 'prune', 'help'])
     parser.add_argument('filter', nargs='?', choices=['todo', 'archive', 'both'])
