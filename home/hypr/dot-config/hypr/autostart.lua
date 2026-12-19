@@ -25,7 +25,7 @@ hl.on("hyprland.start", function()
 
 	hl.exec_cmd("swaybg --image ~/pictures/wallpapers/lone-tree.jpg")
 
-	hl.exec_cmd("sm ui")
+	hl.exec_cmd("sm restore")
 	-- hl.exec_cmd("hyprctl setcursor Adwaita 24")
 
 	-- exec-once=[workspace special:1 silent] ghostty
