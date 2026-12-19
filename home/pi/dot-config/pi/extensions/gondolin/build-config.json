@@ -23,7 +23,24 @@
       "jq",
       "ripgrep",
       "fd",
-      "poppler-utils"
+      "poppler-utils",
+      "sudo",
+      "su-exec",
+      "libcap-setcap",
+      "direnv",
+      "hyprland",
+      "xwayland",
+      "seatd-launch",
+      "seatd",
+      "eudev",
+      "dbus",
+      "mesa-dri-gallium",
+      "mesa-egl",
+      "font-dejavu",
+      "grim",
+      "wtype",
+      "wev",
+      "wlrctl"
     ],
     "initramfsPackages": [],
     "krunfwVersion": "v5.2.1"
@@ -31,8 +48,13 @@
   "rootfs": {
     "label": "gondolin-root"
   },
+  "init": {"rootfsInitExtra": "./init.sh"},
   "postBuild": {
     "copy": [
+      {"src": "./desktop", "dest": "/usr/local/bin/desktop"},
+      {"src": "./profile", "dest": "/etc/pi/profile"},
+      {"src": "./direnvrc", "dest": "/etc/pi/direnvrc"},
+      {"src": "./node_modules/.nix-direnv", "dest": "/etc/pi/nix-direnv"},
       {"src": "./gitconfig", "dest": "/etc/gitconfig"},
       {"src": "./nix.conf", "dest": "/etc/nix/nix.conf"},
       {"src": "./node_modules/.guest-search", "dest": "/usr/lib/python3.12/site-packages"}

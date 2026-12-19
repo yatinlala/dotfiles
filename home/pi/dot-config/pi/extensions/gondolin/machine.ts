@@ -47,7 +47,7 @@ export async function boot(project: string, disk: string, vfs: VMOptions["vfs"])
 exec /usr/bin/qemu-system-x86_64 "$@" \\
   -drive file=${dir}/disk,format=raw,if=none,id=cache,discard=unmap \\
   -device virtio-blk-device,drive=cache \\
-  -global virtio-mmio.force-legacy=false -device virtio-gpu-device
+  -global virtio-mmio.force-legacy=false -device virtio-gpu-device -device virtio-mouse-device -device virtio-keyboard-device
 `, { mode: 0o700 });
 		const vm = await VM.create({
 			sessionLabel: `pi ${path.basename(project)}`,
@@ -68,19 +68,29 @@ exec /usr/bin/qemu-system-x86_64 "$@" \\
 async function initialize(vm: VM) {
 	try {
 		// Gondolin extracts APKs without running pre-install scripts or OpenRC.
-		const setup = await vm.exec(["/bin/sh", "-ec", `
-			chmod 1777 /dev/shm /tmp /var/tmp
+		const setup = await vm.exec(["/usr/bin/sudo", "-n", "/bin/sh", "-ec", `
 			mount -o discard /dev/vdb /mnt
 			mkdir -p /mnt/nix /mnt/cache /nix /cache
 			mount --bind /mnt/nix /nix
 			mount --bind /mnt/cache /cache
-			rm /etc/profile.d/nix-remote.sh
+			# Migrate caches created before the switch to an ordinary guest user.
+			if [ "$(stat -c %u /cache)" != "$(id -u pi)" ]; then chown -Rh pi:pi /cache; fi
+			su-exec pi mkdir -p /cache/direnv/data
 			addgroup -S nixbld
 			for n in 0 1 2 3; do
 				adduser -SH -G nixbld nixbld$n
 				addgroup nixbld$n nixbld
 			done
+			export NIX_SSL_CERT_FILE=/run/gondolin/ca-certificates.crt
+			unset NIX_REMOTE
 			nix store info
+			rm -f /nix/var/nix/daemon-socket/socket
+			nix-daemon </dev/null >/var/log/nix-daemon.log 2>&1 &
+			for i in $(seq 100); do
+				[ -S /nix/var/nix/daemon-socket/socket ] && break
+				sleep .05
+			done
+			su-exec pi nix store info --store daemon || { cat /var/log/nix-daemon.log >&2; exit 1; }
 		`]);
 		if (setup.exitCode !== 0) throw new Error(`Guest setup failed: ${setup.stderr}`);
 		return vm;

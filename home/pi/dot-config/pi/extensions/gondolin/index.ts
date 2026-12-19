@@ -701,7 +701,7 @@ except DDGSException as error:
 			return guestLocation ? `<location>${guestLocation}</location>` : tag;
 		});
 		return {
-			systemPrompt: `${guestPrompt.replaceAll(piSource, GUEST_PI)}\n\nThe disposable guest has root, apk and Nix flakes. /nix and /cache (XDG_CACHE_HOME) persist per project. Install test tools in the guest. For host deployment, verify the packaged build, not just the development shell. A software-rendered virtio GPU is available via modprobe virtio_gpu. ${GUEST_CONFIG} is read-only. Sandbox writes cannot be approved or bypassed. Prefer host_edit for straightforward edits to existing Pi config files. Use host_bash when a shell command is a better fit, targeting the host config path explicitly. Both require user approval for every invocation. Never make the mount writable. Host config mount source: ${configSource ?? "not mounted"}.`,
+			systemPrompt: `${guestPrompt.replaceAll(piSource, GUEST_PI)}\n\nYou run as pi with passwordless guest sudo (sudo apk add), Nix flakes and nix-direnv. Inspect .envrc and its dependencies before direnv allow. Approved environments load automatically in login shells. /nix and /cache (XDG_CACHE_HOME) persist per project. Install test tools in the guest. For host deployment, verify the packaged build, not just the development shell. Run desktop --help for isolated Hyprland GUI testing, screenshots and input. ${GUEST_CONFIG} is read-only. Sandbox writes cannot be approved or bypassed. Prefer host_edit for straightforward edits to existing Pi config files. Use host_bash when a shell command is a better fit, targeting the host config path explicitly. Both require user approval for every invocation. Never make the mount writable. Host config mount source: ${configSource ?? "not mounted"}.`,
 		};
 	});
 }
