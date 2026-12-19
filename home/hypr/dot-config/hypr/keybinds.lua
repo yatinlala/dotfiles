@@ -44,7 +44,7 @@ bindexec({ mod, "SHIFT", "b" }, "gtk-launch brave-browser")
 bindexec({ mod, "SHIFT", "t" }, "gtk-launch org.torproject.torbrowser-launcher")
 
 -- ROFI
-bindexec({ mod, "space" }, "rofi -show drun")
+-- bindexec({ mod, "space" }, "rofi -show drun")
 bindexec({ mod, "SHIFT", "s" }, "~/.config/rofi/powermenu/powermenu.sh")
 bindexec({ mod, "semicolon" }, "tessen -a both")
 bindexec({ mod, "i" }, "rofimoji -a copy")
@@ -303,6 +303,7 @@ create_toggleable({
 -- 	windowrules = { opacity = 0.98 },
 -- })
 
+bindexec({ mod, "space" }, "~/.local/bin/slop-assistant --voice")
 bindexec({ mod, "d" }, "handy --toggle-transcription")
 bindexec({ mod, "SHIFT", "d" }, "handy --cancel")
 bindexec({ mod, "c" }, "~/.local/bin/slop-assistant --voice")
