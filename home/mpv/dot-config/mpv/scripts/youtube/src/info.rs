@@ -59,6 +59,8 @@ struct List {
     selected: usize,
     scroll: i32,
     view: i32,
+    /// The row and scroll that paging left, and the exact height it aimed for, so that pages do not drift.
+    paged: Option<(usize, i32, i32)>,
 }
 pub struct Info {
     size: (i32, i32),
@@ -198,6 +200,7 @@ impl Row {
 impl List {
     /// Place the rows in a column this wide.
     fn arrange(&mut self, width: i32) {
+        self.paged = None;
         let mut y = 0;
         for (i, row) in self.rows.iter_mut().enumerate() {
             row.height = row.extra;
@@ -249,24 +252,31 @@ impl List {
             self.select(self.selected.saturating_sub(1));
         }
     }
-    /// Scroll half a page, and bring the selection along.
+    /// Move half a page like vim: the selection keeps its place in the window, except at the ends.
     fn page(&mut self, down: bool) {
-        if self.rows.is_empty() {
+        let Some(row) = self.rows.get(self.selected) else {
             return;
-        }
-        let before = self.scroll;
-        self.scroll_by(if down { self.view / 2 } else { -self.view / 2 });
+        };
         let (start, end) = (self.scroll, self.scroll + self.view);
-        let last = self.rows.len() - 1;
-        if start == before {
-            self.selected = if down { last } else { 0 };
-        } else if down {
-            let first = self.rows.iter().position(|r| r.top >= start || r.bottom() >= end).unwrap_or(last);
-            self.selected = self.selected.max(first);
-        } else {
-            let first = self.rows.iter().rposition(|r| r.bottom() <= end || r.top <= start).unwrap_or(0);
-            self.selected = self.selected.min(first);
+        let from = match self.paged {
+            Some((selected, scroll, y)) if (selected, scroll) == (self.selected, self.scroll) => y,
+            // The middle of what is visible of the row, or the window's edge nearest to it.
+            _ => (row.top.clamp(start, end - 1) + row.bottom().clamp(start, end - 1)) / 2,
+        };
+        let half = if down { self.view / 2 } else { -self.view / 2 };
+        let y = (from + half).clamp(0, (self.total() - 1).max(0));
+        self.scroll_by(half);
+        let (start, end) = (self.scroll, self.scroll + self.view);
+        let fits = |i: usize| self.rows.get(i).is_some_and(|r| r.top >= start && r.bottom() <= end);
+        let mut i = self.rows.iter().position(|r| r.bottom() > y).unwrap_or(self.rows.len() - 1);
+        // Prefer a neighbor to a row that is cut off, but never go backwards for it.
+        if self.rows[i].top < start && (down || i < self.selected) && fits(i + 1) {
+            i += 1;
+        } else if self.rows[i].bottom() > end && (!down || i > self.selected) && i > 0 && fits(i - 1) {
+            i -= 1;
         }
+        self.selected = i;
+        self.paged = Some((i, self.scroll, y));
     }
 }
 
@@ -618,6 +628,49 @@ mod tests {
             {"id":"b.2","parent":"b.1","like_count":5},{"id":"c","parent":"root"},{"id":"c.1","parent":"c"},{"id":"a","parent":"root"}]"#));
         let ids: Vec<Vec<_>> = threads.iter().map(|t| t.iter().map(|c| c.id.as_str()).collect()).collect();
         assert_eq!(ids, [vec!["a"], vec!["b", "b.2", "b.1"]]);
+    }
+    fn list(heights: &[i32], view: i32) -> List {
+        let row = |&extra| Row { gap: 4, top: 0, height: 0, extra, indent: 0, body: None, head: None, thread: None, replies: 0 };
+        let mut list = List { rows: heights.iter().map(row).collect(), view, ..List::default() };
+        list.arrange(COLUMN);
+        list
+    }
+    #[test]
+    fn pages_keep_the_selection_in_place() {
+        let mut list = list(&[60, 90, 40, 120, 70].repeat(20), 600);
+        list.select(3);
+        let place = |list: &List| list.rows[list.selected].top - list.scroll;
+        let before = place(&list);
+        for _ in 0..10 {
+            list.page(true);
+            assert!((place(&list) - before).abs() <= 120);
+        }
+        assert_eq!(list.scroll, 3000);
+        for _ in 0..10 {
+            list.page(false);
+        }
+        assert_eq!((list.selected, list.scroll), (3, 0));
+        // At the ends, only the selection can move.
+        list.page(false);
+        assert_eq!((list.selected, list.scroll), (0, 0));
+        for _ in 0..40 {
+            list.page(true);
+        }
+        assert_eq!((list.selected, list.scroll), (99, list.total() - 600));
+    }
+    #[test]
+    fn pages_through_tall_rows() {
+        let mut list = list(&[60, 2000, 60, 60, 900, 60], 600);
+        for down in [true, false] {
+            for _ in 0..20 {
+                let before = list.selected;
+                list.page(down);
+                assert!(if down { list.selected >= before } else { list.selected <= before });
+                let row = &list.rows[list.selected];
+                assert!(row.bottom() > list.scroll && row.top < list.scroll + 600);
+            }
+            assert_eq!(list.selected, if down { 5 } else { 0 });
+        }
     }
     #[test]
     fn finds_links() {
