@@ -303,7 +303,23 @@ create_toggleable({
 -- 	windowrules = { opacity = 0.98 },
 -- })
 
-bindexec({ mod, "space" }, "~/.local/bin/slop-assistant --voice")
+-- Tap for apps, hold for hands-free dictation.
+local slop = "~/.local/bin/slop-assistant "
+local hold
+hold = hl.timer(function()
+	hold:set_enabled(false)
+	hl.dispatch(hl.dsp.exec_cmd(slop .. "--listen"))
+end, { timeout = 200, type = "repeat" })
+hold:set_enabled(false)
+
+hl.bind(mod .. " + space", function()
+	hl.dispatch(hl.dsp.exec_cmd(slop .. "--launcher"))
+	hold:set_enabled(true)
+end)
+hl.bind(mod .. " + space", function()
+	hold:set_enabled(false)
+end, { release = true })
+
 bindexec({ mod, "d" }, "handy --toggle-transcription")
 bindexec({ mod, "SHIFT", "d" }, "handy --cancel")
 bindexec({ mod, "c" }, "~/.local/bin/slop-assistant --voice")
