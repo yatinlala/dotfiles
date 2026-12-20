@@ -5,20 +5,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { stripTypeScriptTypes } from 'node:module';
+import { createRequire } from 'node:module';
 
 const pkg = process.argv[2] ?? '/opt/pi';
 const load = (file) => import(pathToFileURL(path.join(pkg, file)).href);
 const { CustomEditor } = await load('dist/modes/interactive/components/custom-editor.js');
 const { KeybindingsManager } = await load('dist/core/keybindings.js');
 const { createChatViewport } = await load('dist/modes/interactive/chat-viewport.js');
-const tuiLib = await load('node_modules/@earendil-works/pi-tui/dist/index.js');
-const { TuiAltScreen, TuiMainScreen, matchesKey, truncateToWidth, visibleWidth, setKeybindings, setKittyProtocolActive } = tuiLib;
+const tuiLib = await import(pathToFileURL(createRequire(path.resolve(pkg, 'package.json')).resolve('@earendil-works/pi-tui')).href);
+const { CURSOR_MARKER, renderFakeCursor, TuiAltScreen, TuiMainScreen, matchesKey, truncateToWidth, visibleWidth, setKeybindings, setKittyProtocolActive } = tuiLib;
 const bindings = new KeybindingsManager(JSON.parse(fs.readFileSync(new URL('../keybindings.json', import.meta.url), 'utf8')));
 setKeybindings(bindings);
 const source = fs.readFileSync(new URL('../extensions/vim-editor.ts', import.meta.url), 'utf8')
   .replace(/^import .*;\n/gm, '').replace('export default function', 'function extension');
-const VimEditor = new Function('CustomEditor', 'matchesKey', 'truncateToWidth', 'visibleWidth',
-  stripTypeScriptTypes(source) + '; return VimEditor;')(CustomEditor, matchesKey, truncateToWidth, visibleWidth);
+const VimEditor = new Function('CURSOR_MARKER', 'renderFakeCursor', 'CustomEditor', 'matchesKey', 'truncateToWidth', 'visibleWidth',
+  stripTypeScriptTypes(source) + '; return VimEditor;')(CURSOR_MARKER, renderFakeCursor, CustomEditor, matchesKey, truncateToWidth, visibleWidth);
 const theme = { borderColor: s => s, selectList: {} };
 
 function setup(fullscreen = true) {
@@ -77,6 +78,46 @@ for (const kitty of [false, true]) {
     key('j'); assert.equal(editor.getCursor().line, 1);
     assert.equal(tui.viewportTop, beforeNavigation, 'lowercase j/k navigate draft without scrolling chat');
     key('i'); key('JK'); assert.equal(editor.getText(), 'one\ntwoJK');
+    const keys = (...data) => data.forEach(key);
+    const check = (text, message) => assert.equal(editor.getText(), text, message);
+    const draftAt = (text, ...motion) => { editor.setText(text); keys('\x1b', ...motion); };
+    draftAt('one\ntwo\nthree');
+    keys('v', 'g', 'g');
+    assert.equal(tui.isFollowingOutput, true, "Visual gg does not scroll the transcript");
+    assert(editor.render(100).at(-1).includes('VISUAL'));
+    assert(editor.render(100)[1].includes('\x1b[100m'), 'first selected row is highlighted');
+    keys('d'); check('', 'reverse character selection across the whole prompt');
+    key('u'); check('one\ntwo\nthree', 'Visual delete is one undo step');
+    draftAt('one\ntwo\nthree', 'k'); keys('V', 'G', 'd'); check('one', 'linewise G removes whole lines including the final newline');
+
+    draftAt('abcd\nx\nABCD', 'k', 'k', '0', 'l');
+    keys(kitty ? '\x1b[118;5u' : '\x16', 'l', '2', 'j');
+    assert(editor.render(100).at(-1).includes('VISUAL BLOCK'));
+    keys('x'); check('ad\nx\nAD', 'block delete preserves the rectangle across a short row');
+    key('u'); check('abcd\nx\nABCD', 'block delete is one undo step');
+    draftAt('a界c\na12', 'k', '0', 'l');
+    keys('\x16', 'G', 'd'); check('ac\na2', 'block uses display columns and deletes wide graphemes intact');
+
+    draftAt('prefix 👩‍💻 suffix', '0', '7', 'l');
+    keys('v', 'c', '+'); check('prefix + suffix', 'Visual change handles a grapheme and enters Insert');
+    draftAt('abc', '0');
+    keys('v', 'l', '\x1b', 'x'); check('ac', 'Escape cancels without deleting the selection');
+    draftAt('one\ntwo\nthree\nfour');
+    keys('V', '2', 'g', 'g', 'd'); check('one', 'counted gg jumps to a draft line');
+
+    draftAt('keep\nremove'); key('i');
+    const paste = 'p'.repeat(2000);
+    keys('\x1b[200~' + paste + '\x1b[201~');
+    assert(editor.getText().includes('[paste #'));
+    keys('\x1b', 'k', 'V', 'd');
+    assert(editor.getExpandedText().endsWith(paste), 'visual deletion preserves an unrelated paste marker');
+
+    draftAt('one two three four', '0');
+    keys('v', '$');
+    const wrapped = editor.render(7);
+    assert(wrapped.slice(1).filter(row => row.includes('\x1b[100m')).length > 1, 'highlight follows soft wrapping');
+    key('d'); check('', 'soft wrapping does not affect the deleted range');
+    console.log(`PASS Visual modes (Kitty ${kitty ? 'on' : 'off'}): movement, highlighting, delete/change, undo, Unicode, paste markers`);
     console.log(`PASS real fullscreen input routing (Kitty ${kitty ? 'on' : 'off'}): scrolling, counts, draft preservation, Ctrl-Backspace, undo, operators, Escape, releases, overlays`);
   } finally { tui.stop(); }
 }
