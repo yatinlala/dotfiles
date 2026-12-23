@@ -30,7 +30,13 @@ alias gemini='xdg-launch gemini'
 alias info='info --vi-keys'
 alias bc='bc -lq'
 # alias ls='ls --color=auto'
-alias nix-shell='nix-shell --command zsh'
+ nix-shell() {
+   if (( $# == 0 )); then
+     command nix-shell --command zsh
+   else
+     command nix-shell "$@"
+   fi
+ }
 nix() {
   if [[ "$1" == "develop" ]]; then
     shift  # Remove 'develop' from the arguments
