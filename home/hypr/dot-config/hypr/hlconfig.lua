@@ -56,7 +56,7 @@ hl.config({
 
 	group = {
 		groupbar = {
-			font_family = "JetBrainsMono Nerd Font",
+			font_family = "GeistMono Nerd Font",
 			height = 20,
 			font_size = 18,
 			gradients = true,
@@ -133,6 +133,7 @@ hl.config({
 
 hl.config({
 	misc = {
+		font_family = "GeistMono Nerd Font",
 		disable_autoreload = true,
 		-- disable the weeby stuff
 		force_default_wallpaper = 1,

@@ -33,3 +33,21 @@
 	smudge = git-lfs smudge -- %f
 	process = git-lfs filter-process
 	required = true
+
+[core]
+	pager = delta
+[interactive]
+	diffFilter = delta --color-only
+[delta]
+    syntax-theme = gruvbox-dark-muted
+    line-numbers = true
+	minus-style = "syntax \"#4a2023\""
+	minus-emph-style = "syntax \"#7a2e2f\""
+	plus-style = "syntax \"#1e3a42\""
+	plus-emph-style = "syntax \"#315e68\""
+	line-numbers-plus-style = "#7c6f64"
+    line-numbers-zero-style = "#7c6f64"
+	hunk-header-style = omit
+	file-decoration-style = none
+	line-numbers-left-format = 
+	line-numbers-right-format = "{np:^4} "
