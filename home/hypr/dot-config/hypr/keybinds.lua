@@ -305,24 +305,26 @@ create_toggleable({
 
 -- Tap for apps, hold for hands-free dictation.
 local slop = "~/.local/bin/slop-assistant "
-local hold
-hold = hl.timer(function()
-	hold:set_enabled(false)
-	hl.dispatch(hl.dsp.exec_cmd(slop .. "--listen"))
-end, { timeout = 200, type = "repeat" })
-hold:set_enabled(false)
+
+-- When the timer fires, ask whether Space and Super are physically still down
+-- instead of trusting release binds, which often never arrive here.
+local press_id = 0
 
 hl.bind(mod .. " + space", function()
+	press_id = press_id + 1
+	local id = press_id
 	hl.dispatch(hl.dsp.exec_cmd(slop .. "--launcher"))
-	hold:set_enabled(true)
+	hl.timer(function()
+		local space = hl.is_key_down("space")
+		local super = hl.is_key_down("Super_L") or hl.is_key_down("Super_R")
+		if id == press_id and space and super then
+			hl.dispatch(hl.dsp.exec_cmd(slop .. "--listen"))
+		end
+	end, { timeout = 200, type = "oneshot" })
 end)
-hl.bind(mod .. " + space", function()
-	hold:set_enabled(false)
-end, { release = true })
 
 bindexec({ mod, "d" }, "handy --toggle-transcription")
 bindexec({ mod, "SHIFT", "d" }, "handy --cancel")
-bindexec({ mod, "c" }, "~/.local/bin/slop-assistant --voice")
 bindexec({ mod, "v" }, "kitty --app-id org.yatin.fzfpopup -e fuzzy_video")
 bindexec({ mod, "slash" }, "sm")
 
