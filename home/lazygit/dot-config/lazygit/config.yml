@@ -1,4 +1,15 @@
 gui:
   scrollOffMargin: 0
+  wrapLinesInDiffView: false
+  # These two need the patched build in ~/software/cloned/lazygit
+  fullScreenFocusedMainView: true
+  sidePanelWeights:
+    files: 3
+    branches: 1
+    commits: 2
 update:
   method: never
+git:
+  diffRenderers:
+    - colorArg: always
+      command: delta --paging=never
