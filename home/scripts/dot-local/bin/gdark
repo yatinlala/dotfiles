@@ -12,13 +12,10 @@ readonly GAMMA_STEP_NORMAL=0.1
 readonly GAMMA_STEP_BIG=0.2
 readonly LAPTOP_STEP_NORMAL=1
 readonly LAPTOP_STEP_BIG=5
-readonly GAMMA_MIN=0.1
-readonly GAMMA_MAX=1.0
 
 cache_home=${XDG_CACHE_HOME:-"$HOME/.cache"}
 cache_file="$cache_home/gdark.cache"
 
-gamma=$GAMMA_MAX
 monitor_brightness=
 monitor_contrast=
 DDC_STEP=$DDC_STEP_NORMAL
@@ -39,28 +36,18 @@ need() {
 	command -v "$1" >/dev/null 2>&1 || die "required command not found: $1"
 }
 
-normalize_gamma() {
-	local value=$1
-
-	[[ $value =~ ^([0-9]+([.][0-9]*)?|[.][0-9]+)$ ]] || value=$GAMMA_MAX
-	awk -v value="$value" -v min="$GAMMA_MIN" -v max="$GAMMA_MAX" \
-		'BEGIN { if (value < min) value=min; if (value > max) value=max; printf "%.1f", value }'
-}
-
 read_cache() {
 	local key value
 
 	if [[ -r $cache_file ]]; then
 		while IFS='=' read -r key value; do
 			case $key in
-			gamma) gamma=$value ;;
 			brightness) monitor_brightness=$value ;;
 			contrast) monitor_contrast=$value ;;
 			esac
 		done < "$cache_file"
 	fi
 
-	gamma=$(normalize_gamma "$gamma")
 	[[ $monitor_brightness =~ ^[0-9]+$ ]] && ((monitor_brightness <= 100)) || monitor_brightness=
 	[[ $monitor_contrast =~ ^[0-9]+$ ]] && ((monitor_contrast <= 100)) || monitor_contrast=
 }
@@ -69,34 +56,10 @@ write_cache() {
 	local temporary="$cache_file.tmp"
 
 	{
-		printf 'gamma=%s\n' "$gamma"
 		printf 'brightness=%s\n' "$monitor_brightness"
 		printf 'contrast=%s\n' "$monitor_contrast"
 	} > "$temporary" || die "could not write cache: $temporary"
 	mv -f "$temporary" "$cache_file" || die "could not replace cache: $cache_file"
-}
-
-set_gamma() {
-	gamma=$1
-
-	write_cache
-	pkill -x gammastep >/dev/null 2>&1 || true
-	# Do not let the long-running child retain this script's advisory-lock fd.
-	gammastep -b "$gamma:$gamma" 9>&- >/dev/null 2>&1 &
-}
-
-gamma_inc() {
-	local value=$1
-
-	awk -v value="$value" -v step="$GAMMA_STEP" -v max="$GAMMA_MAX" \
-		'BEGIN { value += step; if (value > max) value=max; printf "%.1f", value }'
-}
-
-gamma_dec() {
-	local value=$1
-
-	awk -v value="$value" -v step="$GAMMA_STEP" -v min="$GAMMA_MIN" \
-		'BEGIN { value -= step; if (value < min) value=min; printf "%.1f", value }'
 }
 
 read_ddc_value() {
@@ -111,6 +74,12 @@ read_ddc_value() {
 	"$DDC_CONTRAST") monitor_contrast=$value ;;
 	esac
 	write_cache
+}
+
+# Change the brightness of the running gammastep. Fails if it is already at the
+# limit or gammastep is not running. Needs -B from our gammastep fork.
+gamma_step() {
+	gammastep -B "$1$GAMMA_STEP" 2>/dev/null
 }
 
 ddc_set() {
@@ -128,10 +97,7 @@ ddc_set() {
 m32q_inc() {
 	local next
 
-	if awk -v value="$gamma" -v max="$GAMMA_MAX" 'BEGIN { exit !(value < max) }'; then
-		set_gamma "$(gamma_inc "$gamma")"
-		return
-	fi
+	gamma_step + && return
 
 	[[ -n $monitor_contrast ]] || read_ddc_value "$DDC_CONTRAST"
 	if ((monitor_contrast < CONTRAST_NORMAL)); then
@@ -168,9 +134,7 @@ m32q_dec() {
 		return
 	fi
 
-	if awk -v value="$gamma" -v min="$GAMMA_MIN" 'BEGIN { exit !(value > min) }'; then
-		set_gamma "$(gamma_dec "$gamma")"
-	fi
+	gamma_step - || true
 }
 
 m32q_sync() {
@@ -179,26 +143,21 @@ m32q_sync() {
 }
 
 laptop_inc() {
-	local current_gamma=$1
-
-	if awk -v value="$current_gamma" -v max="$GAMMA_MAX" 'BEGIN { exit !(value < max) }'; then
-		set_gamma "$(gamma_inc "$current_gamma")"
-	else
-		brightnessctl --class backlight --quiet set "${LAPTOP_STEP}%+" || \
-			die "could not increase laptop brightness"
-	fi
+	gamma_step + && return
+	brightnessctl --class backlight --quiet set "${LAPTOP_STEP}%+" || \
+		die "could not increase laptop brightness"
 }
 
 laptop_dec() {
-	local current_gamma=$1 brightness
+	local brightness
 
 	brightness=$(brightnessctl --class backlight get) || die "could not read laptop brightness"
 	[[ $brightness =~ ^[0-9]+$ ]] || die "could not parse laptop brightness: $brightness"
 	if ((brightness > 0)); then
 		brightnessctl --class backlight --quiet --min-value=0 set "${LAPTOP_STEP}%-" || \
 			die "could not decrease laptop brightness"
-	elif awk -v value="$current_gamma" -v min="$GAMMA_MIN" 'BEGIN { exit !(value > min) }'; then
-		set_gamma "$(gamma_dec "$current_gamma")"
+	else
+		gamma_step - || true
 	fi
 }
 
@@ -241,13 +200,13 @@ main() {
 			m32q_sync
 		else
 			need gammastep
-			"m32q_$direction" "$gamma"
+			"m32q_$direction"
 		fi
 	elif [[ $connector == eDP-* ]]; then
 		[[ $direction != --sync ]] || die "DDC synchronization is only available for $DDC_MODEL"
 		need gammastep
 		need brightnessctl
-		"laptop_$direction" "$gamma"
+		"laptop_$direction"
 	else
 		die "unsupported enabled display: $connector ($model)"
 	fi
