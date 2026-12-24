@@ -24,8 +24,10 @@ use std::{
 const COLUMN: i32 = 1000;
 /// The space around a row's text, inside its highlight.
 const PAD: i32 = 12;
-/// The height of the lines above and below a comment's text.
+/// The height of the line above a comment's text.
 const LINE: i32 = 20;
+/// The space kept for the number of replies, after a comment's details.
+const REPLIES: i32 = 110;
 const STEP: i32 = 80;
 
 pub enum Update {
@@ -378,7 +380,7 @@ impl Info {
                 row.thread = Some(i);
                 row.replies = if j == 0 { thread.len() - 1 } else { 0 };
                 row.gap = if i == 0 && j == 0 { 14 } else { 4 };
-                row.extra += LINE + if row.replies > 0 { LINE } else { 0 } + 8;
+                row.extra += LINE + 8;
                 rows.push(row);
             }
         }
@@ -589,22 +591,25 @@ impl Info {
             top += 4;
             let width = text(c, "Bold 11", ACCENT, (left, top + LINE / 2 - 1, 260), author);
             let x = left + width + 12;
-            text(c, "11", DIM, (x, top + LINE / 2 - 1, right - x), details);
+            // The replies load later, so they go on this line, where they do not change the row's height.
+            let space = if row.thread.is_some() { REPLIES } else { 0 };
+            let width = text(c, "11", DIM, (x, top + LINE / 2 - 1, right - x - space), details);
+            if row.replies > 0 {
+                let open = row.thread.is_some_and(|thread| self.expanded.contains(&thread));
+                let label = match row.replies {
+                    1 => "1 reply".into(),
+                    n => format!("{n} replies"),
+                };
+                let label = format!("{} {label}", if open { "▾" } else { "▸" });
+                let x = if width > 0 { x + width + 12 } else { x };
+                text(c, "11", ACCENT, (x, top + LINE / 2 - 1, right - x), &label);
+            }
             top += LINE;
         }
         color(c, if selected { BRIGHT } else { TEXT }, 1.);
         if let Some(body) = &row.body {
             c.move_to(left as f64, top as f64);
             show_layout(c, body);
-        }
-        if row.replies > 0 {
-            let open = row.thread.is_some_and(|thread| self.expanded.contains(&thread));
-            let label = match row.replies {
-                1 => "1 reply".into(),
-                n => format!("{n} replies"),
-            };
-            let label = format!("{} {label}", if open { "▾" } else { "▸" });
-            text(c, "11", ACCENT, (left, y + row.height - LINE / 2 - 5, 200), &label);
         }
         Ok(())
     }
