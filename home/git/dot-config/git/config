@@ -35,7 +35,7 @@
 	required = true
 
 [core]
-	pager = delta
+	pager = delta-one-column
 [interactive]
 	diffFilter = delta --color-only
 [delta]
@@ -46,6 +46,7 @@
 	plus-style = "syntax \"#1e3a42\""
 	plus-emph-style = "syntax \"#315e68\""
 	line-numbers-plus-style = "#7c6f64"
+	line-numbers-minus-style = "#7c6f64"
     line-numbers-zero-style = "#7c6f64"
 	hunk-header-style = omit
 	file-decoration-style = none

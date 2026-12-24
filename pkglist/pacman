@@ -108,11 +108,10 @@ jujutsu
 just
 kdeconnect
 keyd
-kitty
+kitty-terminfo
 krita
 krita-plugin-gmic
 lapack
-lazygit
 lf
 libcaca
 libsixel
@@ -242,9 +241,11 @@ scdoc
 scrcpy
 sdl3_ttf
 seahorse
+shader-slang
 shotcut
 showmethekey
 signal-desktop
+simde
 slurp
 smartmontools
 socat
