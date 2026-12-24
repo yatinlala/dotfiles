@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# delta with a single line-number column: the old number on removed lines, the
+# new number on every other line. Delta itself can only show two columns, so
+# mark the end of each with an invisible separator and drop the unused one.
+set -o pipefail
+
+sep=$'\x1f'
+
+page=1
+[[ -t 1 ]] || page=
+args=()
+for arg in "$@"; do
+  # render always passes --paging=never, and delta rejects it twice
+  if [[ $arg == --paging=never ]]; then page=; else args+=("$arg"); fi
+done
+
+render() {
+  delta "${args[@]}" --paging=never \
+    --line-numbers-left-format "{nm:^4}$sep" \
+    --line-numbers-right-format "{np:^4}$sep " |
+    perl -pe '
+      if (/^([^\x1f]*)\x1f([^\x1f]*)\x1f/) {
+        my ($old, $new, $rest) = ($1, $2, substr($_, $+[0]));
+        (my $digits = $new) =~ s/\e\[[0-9;]*m//g;
+        # Colors set in a dropped column can carry into the text after it.
+        my $codes = sub { join "", $_[0] =~ /\e\[[0-9;]*m/g };
+        $_ = ($digits =~ /\d/ ? $codes->($old) . $new : $old . $codes->($new)) . $rest;
+      }'
+}
+
+if [[ $page ]]; then
+  render | sh -c "${DELTA_PAGER:-${PAGER:-less -RF}}"
+else
+  render
+fi
