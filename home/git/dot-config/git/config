@@ -45,10 +45,12 @@
 	minus-emph-style = "syntax \"#7a2e2f\""
 	plus-style = "syntax \"#1e3a42\""
 	plus-emph-style = "syntax \"#315e68\""
-	line-numbers-plus-style = "#7c6f64"
-	line-numbers-minus-style = "#7c6f64"
+	line-numbers-plus-style = "#7ba3ab #1e3a42"
+	line-numbers-minus-style = "#b87a72 #4a2023"
     line-numbers-zero-style = "#7c6f64"
 	hunk-header-style = omit
 	file-decoration-style = none
+	line-numbers-left-style = line
+	line-numbers-right-style = line
 	line-numbers-left-format = 
 	line-numbers-right-format = "{np:^4} "
