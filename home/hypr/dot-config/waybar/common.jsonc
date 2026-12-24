@@ -143,12 +143,12 @@
 	//},
 	"custom/todo": {
 		"format": "  {}",
-		"exec": "$HOME/.local/bin/slop-assistant --today-count",
+		"exec": "$HOME/.local/bin/slop --today-count",
 		"return-type": "json",
 		"escape": true,
 		"interval": 60,
 		"signal": 8,
-		"on-click": "$HOME/.local/bin/slop-assistant --today"
+		"on-click": "$HOME/.local/bin/slop --today"
 	},
 	// "custom/hypridle_toggle": {
 	// 	"format": "<span font='13'>{}</span>",

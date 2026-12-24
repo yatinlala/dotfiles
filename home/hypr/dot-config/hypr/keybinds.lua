@@ -304,7 +304,7 @@ create_toggleable({
 -- })
 
 -- Tap for apps, hold for hands-free dictation.
-local slop = "~/.local/bin/slop-assistant "
+local slop = "~/.local/bin/slop "
 
 -- When the timer fires, ask whether Space and Super are physically still down
 -- instead of trusting release binds, which often never arrive here.
