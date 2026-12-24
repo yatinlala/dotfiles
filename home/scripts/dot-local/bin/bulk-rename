@@ -1,0 +1,106 @@
+#!/bin/sh
+set -eu
+
+usage() {
+    cat <<'USAGE'
+Usage: bulk-rename [--] [files]
+
+Edit the names of files in $EDITOR, one per line. With no files, edits
+everything in the current directory except hidden files.
+
+  - swaps and cycles are fine, existing files are never overwritten
+  - "dir/name" moves the file, creating dir if needed
+  - prefixing a name with # trashes the file
+  - exiting the editor with an error (:cq) aborts
+
+Exits 130 if aborted from the editor, 1 on any other failure.
+USAGE
+}
+
+die() { printf 'Nothing renamed: %s\n' "$1" >&2; exit 1; }
+exists() { [ -e "$1" ] || [ -L "$1" ]; }
+
+case ${1-} in
+    -h|--help) usage; exit ;;
+    --) shift ;;
+    -*) exists "$1" || { usage >&2; exit 1; } ;;
+esac
+
+if [ $# -eq 0 ]; then
+    set -- *
+    exists "$1" || die "directory is empty"
+fi
+set -f
+
+nl='
+'
+for f in "$@"; do
+    exists "$f" || die "$f does not exist"
+    case $f in *"$nl"*) die "newline in filename $f" ;; esac
+done
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# absolute paths without resolving symlinks, minus duplicates
+realpath -ms -- "$@" | awk '!seen[$0]++' > "$tmp/paths"
+sed 's|.*/||' "$tmp/paths" > "$tmp/names"
+# unquoted so that EDITOR can contain arguments
+${EDITOR:-vi} "$tmp/names" || exit 130
+[ "$(wc -l < "$tmp/paths")" -eq "$(wc -l < "$tmp/names")" ] || die "number of lines changed"
+
+# work out what changed
+: > "$tmp/src"; : > "$tmp/dst"; : > "$tmp/trash"
+while IFS= read -r src <&3 && IFS= read -r name <&4; do
+    old=${src##*/}
+    [ "$name" != "$old" ] || continue
+    case $name in
+        '') die "empty name for $old" ;;
+        "#$old") printf '%s\n' "$src" >> "$tmp/trash"; continue ;;
+        /*) dst=$name ;;
+        *) dst=${src%/*}/$name ;;
+    esac
+    printf '%s\n' "$src" >> "$tmp/src"
+    realpath -ms -- "$dst" >> "$tmp/dst"
+done 3< "$tmp/paths" 4< "$tmp/names"
+
+# refuse conflicts before touching anything
+dup=$(sort "$tmp/dst" | uniq -d)
+[ -z "$dup" ] || die "duplicate target $dup"
+while IFS= read -r dst <&3; do
+    if exists "$dst" && ! cat "$tmp/src" "$tmp/trash" | grep -Fxq -e "$dst"; then
+        die "$dst already exists"
+    fi
+done 3< "$tmp/dst"
+
+# don't get interrupted halfway through
+trap '' INT TERM HUP
+
+failed=0
+while IFS= read -r src <&3; do
+    trash-put -- "$src" || failed=1
+done 3< "$tmp/trash"
+
+# rename via temporary names so that swaps and cycles work
+i=0
+while IFS= read -r src <&3; do
+    i=$((i + 1))
+    mv -T -- "$src" "${src%/*}/.bulk-rename.$$.$i" || failed=1
+done 3< "$tmp/src"
+
+i=0
+while IFS= read -r src <&3 && IFS= read -r dst <&4; do
+    i=$((i + 1))
+    staged=${src%/*}/.bulk-rename.$$.$i
+    exists "$staged" || continue
+    if ! exists "$dst" && mkdir -p -- "${dst%/*}" && mv -T -- "$staged" "$dst"; then
+        continue
+    fi
+    failed=1
+    printf 'Could not rename %s to %s\n' "$src" "$dst" >&2
+    if exists "$src" || ! mv -T -- "$staged" "$src"; then
+        printf 'It was left at %s\n' "$staged" >&2
+    fi
+done 3< "$tmp/src" 4< "$tmp/dst"
+
+exit "$failed"

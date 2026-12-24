@@ -208,13 +208,17 @@ cmd on-load &{{
     lf -remote "send $id tty-write \"\033]0;lf: $PWD\007\""
 }}
 
+# see `bulk-rename --help` (in the scripts package)
 cmd bulk-rename ${{
-    vimv -- $(basename -a -- $fx)
-
+    set -f
+    rc=0
+    bulk-rename -- $fx || rc=$?
     lf -remote "send $id load"
-    lf -remote "send $id unselect"
-
-
+    case $rc in
+        0) lf -remote "send $id unselect" ;;
+        130) ;; # aborted from the editor
+        *) printf 'Press enter to continue'; read -r _ ;;
+    esac
 }}
 
 cmd rename-done ${{
